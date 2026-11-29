@@ -18,4 +18,5 @@
 
 | 批次 | 范围 | 文件数 | commit | 状态 |
 | --- | --- | --- | --- | --- |
-| 1 | `services/content-service/` (production .go files) | 29 | *(pending commit)* | CJK zero (exempt lines registered above); tests green |
+| 1 | `services/content-service/` (production .go files) | 29 | 84d7182 | CJK zero (exempt lines registered above); tests green; CI 46256626678 success |
+| 2 | *TBD* | ≤40 | — | — |

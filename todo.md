@@ -256,3 +256,7 @@ HEAD：`bc9866d596d7c2e16fe65b08dda2a4af0a6e7596`。完整清单见 `docs/archit
   - 迁移:content→game-catalog 客户端改为消费共享核（client/{breaker,retry,gamecatalog,metrics}.go 变别名+指标接线层，34 测试行为不变，ErrBreakerOpen 身份与 Prometheus 标签全保留）；user→game-catalog GetRecommendations 接入熔断+重试（integration/gamecatalog_client.go，ResolvePromoClick 保持单次——注册路径不重试）；api-gateway GetFeatured 接入熔断+重试（integration/game_client.go，logic 层单组降级聚合策略不变）。
   - 验收:pkg/resilience -race 全绿（breaker 7 态迁移+Call 环 7 用例等）；content-service 11 包 / user-service 10 包 / api-gateway 13 包 -race 全绿；user-service routes_integration_test.go 推荐链路用例因熔断语义重排序（clamp 先于 err-trigger，带注释）。
   - 证据:commit 8191e31；pkg/resilience/{breaker,errors,retry,call}.go、services/content-service/client/retry.go（别名层）、services/user-service/internal/integration/gamecatalog_client.go:44。
+
+- [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-001（84d7182；批次 1：services/content-service 29 个生产 .go 文件全译注释/log/error 串（11 测试文件断言同步），18 行 seed 内容/显示名回退走 `// i18n-keep` 并登记 docs/i18n-drain.md；本目录生产面 CJK 归零，gofmt/vet/全模块 -race 绿，CI run 46256626678 success）
+
+- [ ] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-002
