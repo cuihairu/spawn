@@ -1,7 +1,7 @@
 package client
 
-// CLN-004：错误分类/退避/重试判定公共核上移 pkg/resilience，
-// 此处保留历史内部名别名与薄包装，客户端行为与历史版本一致。
+// CLN-004: error classification / backoff / retry-decision core moved up to pkg/resilience;
+// historical internal-name aliases and thin wrappers remain here; client behavior matches prior versions.
 
 import (
 	"time"
@@ -9,58 +9,58 @@ import (
 	"github.com/tappi/tappi/pkg/resilience"
 )
 
-// errorKind 调用失败分类，决定是否重试与是否计入熔断。
+// errorKind classifies a call failure, deciding whether to retry and whether it counts toward the breaker.
 type errorKind = resilience.Kind
 
 const (
-	// kindTransient 瞬时错误：网络错误、5xx、429、业务错误码 —— 可重试且计入熔断。
+	// kindTransient transient errors: network errors, 5xx, 429, business error codes — retryable and counted toward the breaker.
 	kindTransient = resilience.KindTransient
-	// kindBadRequest 客户端侧错误（4xx，429 除外）—— 不重试、不计入熔断（服务本身可达）。
+	// kindBadRequest client-side errors (4xx except 429) — not retried, not counted toward the breaker (the service itself is reachable).
 	kindBadRequest = resilience.KindBadRequest
-	// kindCanceled 调用方上下文取消/超时 —— 不重试、不计入熔断。
+	// kindCanceled caller context canceled/timed out — not retried, not counted toward the breaker.
 	kindCanceled = resilience.KindCanceled
-	// kindContract 响应契约异常（解析失败、无法识别的响应体）—— 不重试、计入熔断。
+	// kindContract response contract violations (parse failures, unrecognized body) — not retried, counted toward the breaker.
 	kindContract = resilience.KindContract
 )
 
-// callError 携带错误分类的调用失败（pkg/resilience.NewError 构造）。
+// callError is a call failure carrying its classification (built via pkg/resilience.NewError).
 type callError = resilience.KindError
 
-// statusKind 按 HTTP 状态码归类错误。
-// 5xx 与 429 视为服务瞬时故障（可重试）；其余 4xx 视为请求侧错误。
+// statusKind classifies an error by HTTP status code.
+// 5xx and 429 are treated as transient service faults (retryable); other 4xx are request-side errors.
 func statusKind(status int) errorKind {
 	return resilience.StatusKind(status)
 }
 
-// retryConfig 重试参数。
+// retryConfig holds retry parameters.
 type retryConfig = resilience.RetryConfig
 
-// backoffDelay 返回第 failedAttempts 次失败后的退避时长（确定性指数退避）。
+// backoffDelay returns the backoff duration after the failedAttempts-th failure (deterministic exponential backoff).
 func backoffDelay(r retryConfig, failedAttempts int) time.Duration {
 	return r.BackoffDelay(failedAttempts)
 }
 
-// isRetryable 判断错误是否值得重试。
+// isRetryable reports whether an error is worth retrying.
 func isRetryable(err error) bool {
 	return resilience.IsRetryable(err)
 }
 
-// reportBreaker 按错误分类上报熔断器：
-// 服务自身故障计入失败；4xx 与上下文取消属于请求侧问题，不影响服务健康，
-// 上报成功以释放 half-open 的探测占用（避免探测被请求侧错误卡死）。
+// reportBreaker reports to the breaker according to the error classification:
+// the service's own faults count as failures; 4xx and context cancellation are request-side problems that do not affect service health,
+// so report success to release the half-open probe slot (keeping probes from getting stuck on request-side errors).
 func reportBreaker(b *Breaker, err error) {
 	resilience.ReportBreaker(b, err)
 }
 
-// clientOptions 客户端可注入项（测试用）。
+// clientOptions holds client injectables (for tests).
 type clientOptions struct {
 	retry   retryConfig
 	breaker *Breaker
 	sleep   func(time.Duration)
-	metrics *clientMetrics // nil 时使用注册到默认 registry 的 defaultMetrics
+	metrics *clientMetrics // when nil, defaultMetrics registered on the default registry is used
 }
 
-// defaultClientOptions 默认熔断与重试参数。
+// defaultClientOptions returns the default breaker and retry parameters.
 func defaultClientOptions() clientOptions {
 	return clientOptions{
 		retry: retryConfig{
@@ -69,6 +69,6 @@ func defaultClientOptions() clientOptions {
 			MaxDelay:    defaultMaxDelay,
 		},
 		breaker: NewBreaker(defaultMaxFailures, defaultCooldown),
-		sleep:   nil, // 由构造函数回退为 time.Sleep
+		sleep:   nil, // the constructor falls back to time.Sleep
 	}
 }

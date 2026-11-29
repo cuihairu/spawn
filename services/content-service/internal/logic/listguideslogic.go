@@ -51,7 +51,7 @@ func (l *ListGuidesLogic) ListGuides(req *types.ListGuidesRequest) (resp *types.
 
 	return &types.ListGuidesResponse{
 		Code:    http.StatusOK,
-		Message: "获取成功",
+		Message: "fetched successfully",
 		Data:    modelGuidesToTypes(guides),
 		Total:   total,
 		Page:    req.Page,

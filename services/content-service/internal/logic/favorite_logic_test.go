@@ -65,8 +65,8 @@ func TestFavoriteGuide_Unauthorized(t *testing.T) {
 		t.Fatalf("resp=%v err=%v, want (nil, 401 error)", resp, err)
 	}
 	var he *httperr.Error
-	if !errors.As(err, &he) || he.Status != http.StatusUnauthorized || he.Message != "请先登录" {
-		t.Fatalf("err=%v, want 401 请先登录", err)
+	if !errors.As(err, &he) || he.Status != http.StatusUnauthorized || he.Message != "please sign in first" {
+		t.Fatalf("err=%v, want 401 please sign in first", err)
 	}
 }
 
@@ -193,8 +193,8 @@ func TestListFavorites_Unauthorized(t *testing.T) {
 		t.Fatalf("resp=%v err=%v, want (nil, 401 error)", resp, err)
 	}
 	var he *httperr.Error
-	if !errors.As(err, &he) || he.Status != http.StatusUnauthorized || he.Message != "请先登录" {
-		t.Fatalf("err=%v, want 401 请先登录", err)
+	if !errors.As(err, &he) || he.Status != http.StatusUnauthorized || he.Message != "please sign in first" {
+		t.Fatalf("err=%v, want 401 please sign in first", err)
 	}
 }
 

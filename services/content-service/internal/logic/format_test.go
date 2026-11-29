@@ -72,8 +72,8 @@ func TestCreateGuide_FormatValidation(t *testing.T) {
 	t.Run("invalid format rejected", func(t *testing.T) {
 		l := NewCreateGuideLogic(userCtx(1, "u1"), newErrorBranchSvcCtx(t, ""))
 		resp, err := l.CreateGuide(&types.CreateGuideRequest{GameId: "g1", Title: "t", Content: "c", Format: "html"})
-		if err != nil || resp.Code != http.StatusBadRequest || resp.Message != "内容格式仅支持 text 或 markdown" {
-			t.Fatalf("resp=%+v err=%v, want 400 内容格式仅支持 text 或 markdown", resp, err)
+		if err != nil || resp.Code != http.StatusBadRequest || resp.Message != "content format only supports text or markdown" {
+			t.Fatalf("resp=%+v err=%v, want 400 content format only supports text or markdown", resp, err)
 		}
 	})
 }
@@ -86,8 +86,8 @@ func TestUpdateGuide_FormatValidation(t *testing.T) {
 	t.Run("invalid format rejected", func(t *testing.T) {
 		l := NewUpdateGuideLogic(userCtx(1, "u1"), newErrorBranchSvcCtx(t, ""))
 		resp, err := l.UpdateGuide(&types.UpdateGuideRequest{Id: 1, Format: "html"})
-		if err != nil || resp.Code != http.StatusBadRequest || resp.Message != "内容格式仅支持 text 或 markdown" {
-			t.Fatalf("resp=%+v err=%v, want 400 内容格式仅支持 text 或 markdown", resp, err)
+		if err != nil || resp.Code != http.StatusBadRequest || resp.Message != "content format only supports text or markdown" {
+			t.Fatalf("resp=%+v err=%v, want 400 content format only supports text or markdown", resp, err)
 		}
 	})
 

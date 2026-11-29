@@ -33,19 +33,19 @@ func (l *ListCommentsLogic) ListComments(req *types.ListCommentsRequest) (resp *
 		req.PageSize = 20
 	}
 
-	// 草稿攻略的评论不可访问（避免通过评论接口探测草稿存在）
+	// Comments on draft guides are inaccessible (avoid probing draft existence via the comment API)
 	if req.TargetType == "guide" && req.TargetId > 0 {
 		guide, err := l.svcCtx.GuideRepository.Get(req.TargetId)
 		if err != nil {
 			return &types.ListCommentsResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		if !guide.IsPublished {
 			return &types.ListCommentsResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 	}
@@ -61,7 +61,7 @@ func (l *ListCommentsLogic) ListComments(req *types.ListCommentsRequest) (resp *
 
 	return &types.ListCommentsResponse{
 		Code:    http.StatusOK,
-		Message: "获取成功",
+		Message: "fetched successfully",
 		Data:    modelCommentsToTypes(comments),
 		Total:   total,
 		Page:    req.Page,

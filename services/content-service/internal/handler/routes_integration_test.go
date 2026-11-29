@@ -264,7 +264,7 @@ func TestRoutes_CreateGuideRequiresAuth(t *testing.T) {
 	if status != http.StatusUnauthorized {
 		t.Fatalf("anonymous create status = %d, want 401", status)
 	}
-	if msg, _ := body["message"].(string); msg != "缺少认证令牌" {
+	if msg, _ := body["message"].(string); msg != "Authentication token missing" {
 		t.Fatalf("message = %#v", body["message"])
 	}
 

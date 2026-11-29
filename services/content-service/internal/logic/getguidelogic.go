@@ -32,33 +32,33 @@ func (l *GetGuideLogic) GetGuide(req *types.GetGuideRequest) (resp *types.GetGui
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.GetGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("get guide failed: %v", err)
 		return &types.GetGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "获取失败",
+			Message: "failed to fetch",
 		}, nil
 	}
 
-	// 草稿只允许作者访问（匿名/其他用户视为不存在）
+	// Drafts are only accessible to their author (anonymous/other users see them as nonexistent)
 	if !guide.IsPublished {
 		userId, _ := l.ctx.Value("user_id").(int64)
 		if userId == 0 || userId != guide.AuthorId {
 			return &types.GetGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 	}
 
-	// 增加浏览次数
+	// Increment the view count
 	_ = l.svcCtx.GuideRepository.IncrementViews(req.Id)
 
 	return &types.GetGuideResponse{
 		Code:    http.StatusOK,
-		Message: "获取成功",
+		Message: "fetched successfully",
 		Data:    modelGuideToType(guide),
 	}, nil
 }

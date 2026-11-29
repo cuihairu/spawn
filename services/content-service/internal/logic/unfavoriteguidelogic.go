@@ -30,29 +30,29 @@ func NewUnfavoriteGuideLogic(ctx context.Context, svcCtx *svc.ServiceContext) *U
 func (l *UnfavoriteGuideLogic) UnfavoriteGuide(req *types.FavoriteGuideRequest) (resp *types.FavoriteGuideResponse, err error) {
 	userId, ok := l.ctx.Value("user_id").(int64)
 	if !ok || userId <= 0 {
-		return nil, httperr.Unauthorized("请先登录")
+		return nil, httperr.Unauthorized("please sign in first")
 	}
 
 	if _, err := l.svcCtx.GuideRepository.Get(req.Id); err != nil {
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.FavoriteGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("get guide failed: %v", err)
 		return &types.FavoriteGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "取消收藏失败",
+			Message: "failed to unfavorite",
 		}, nil
 	}
 
-	// 幂等：未收藏时取消同样返回成功
+	// Idempotent: unfavoriting an item that is not favorited still succeeds
 	if err := l.svcCtx.FavoriteRepository.Remove(userId, req.Id); err != nil {
 		l.Logger.Errorf("remove favorite failed: %v", err)
 		return &types.FavoriteGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "取消收藏失败",
+			Message: "failed to unfavorite",
 		}, nil
 	}
 
@@ -64,7 +64,7 @@ func (l *UnfavoriteGuideLogic) UnfavoriteGuide(req *types.FavoriteGuideRequest) 
 
 	return &types.FavoriteGuideResponse{
 		Code:      http.StatusOK,
-		Message:   "已取消收藏",
+		Message:   "unfavorited successfully",
 		Favorited: false,
 		Count:     count,
 	}, nil

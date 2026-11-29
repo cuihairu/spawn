@@ -88,7 +88,7 @@ func TestParseToken_UnsupportedSigningMethod(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for non-HMAC token, got claims %+v", claims)
 	}
-	if !strings.Contains(err.Error(), "不支持的签名方法") {
+	if !strings.Contains(err.Error(), "unsupported signing method") {
 		t.Fatalf("expected unsupported-method error, got %q", err.Error())
 	}
 }

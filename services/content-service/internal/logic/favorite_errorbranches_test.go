@@ -92,8 +92,8 @@ func TestFavoriteGuide_AddFailureIsInternal(t *testing.T) {
 
 	resp, err := NewFavoriteGuideLogic(userCtx(2, "u2"), svcCtx).
 		FavoriteGuide(&types.FavoriteGuideRequest{Id: 1})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "收藏失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 收藏失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to favorite" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to favorite", resp, err)
 	}
 }
 
@@ -105,8 +105,8 @@ func TestUnfavoriteGuide_RemoveFailureIsInternal(t *testing.T) {
 
 	resp, err := NewUnfavoriteGuideLogic(userCtx(2, "u2"), svcCtx).
 		UnfavoriteGuide(&types.FavoriteGuideRequest{Id: 1})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "取消收藏失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 取消收藏失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to unfavorite" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to unfavorite", resp, err)
 	}
 }
 
@@ -118,8 +118,8 @@ func TestFavoriteGuide_GuideGetFailureIsInternal(t *testing.T) {
 
 	resp, err := NewFavoriteGuideLogic(userCtx(2, "u2"), svcCtx).
 		FavoriteGuide(&types.FavoriteGuideRequest{Id: 1})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "收藏失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 收藏失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to favorite" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to favorite", resp, err)
 	}
 }
 
@@ -129,8 +129,8 @@ func TestUnfavoriteGuide_GuideGetFailureIsInternal(t *testing.T) {
 
 	resp, err := NewUnfavoriteGuideLogic(userCtx(2, "u2"), svcCtx).
 		UnfavoriteGuide(&types.FavoriteGuideRequest{Id: 1})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "取消收藏失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 取消收藏失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to unfavorite" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to unfavorite", resp, err)
 	}
 }
 
@@ -144,8 +144,8 @@ func TestGetFavoriteStatus_CountFailureIsInternal(t *testing.T) {
 
 	resp, err := NewGetFavoriteStatusLogic(userCtx(2, "u2"), svcCtx).
 		GetFavoriteStatus(&types.FavoriteGuideRequest{Id: 1})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "查询收藏状态失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 查询收藏状态失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to get favorite status" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to get favorite status", resp, err)
 	}
 }
 
@@ -157,8 +157,8 @@ func TestGetFavoriteStatus_ExistsFailureIsInternal(t *testing.T) {
 
 	resp, err := NewGetFavoriteStatusLogic(userCtx(2, "u2"), svcCtx).
 		GetFavoriteStatus(&types.FavoriteGuideRequest{Id: 1})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "查询收藏状态失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 查询收藏状态失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to get favorite status" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to get favorite status", resp, err)
 	}
 }
 
@@ -172,7 +172,7 @@ func TestListFavorites_ListFailureIsInternal(t *testing.T) {
 
 	resp, err := NewListFavoritesLogic(userCtx(2, "u2"), svcCtx).
 		ListFavorites(&types.ListFavoritesRequest{})
-	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "获取收藏列表失败" {
-		t.Fatalf("resp=%+v err=%v, want 500 获取收藏列表失败", resp, err)
+	if err != nil || resp.Code != http.StatusInternalServerError || resp.Message != "failed to get favorite list" {
+		t.Fatalf("resp=%+v err=%v, want 500 failed to get favorite list", resp, err)
 	}
 }

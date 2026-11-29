@@ -36,7 +36,7 @@ func TestNewServiceContext_SQLiteSeed(t *testing.T) {
 }
 
 // TestNewServiceContext_MySQLDialFail 结构合法但目标不可达的 MySQL DSN →
-// Ping 处 panic（「数据库连接测试失败」，启动期快速失败）。
+// Ping 处 panic（"database connection test failed"，启动期快速失败）。
 func TestNewServiceContext_MySQLDialFail(t *testing.T) {
 	var c config.Config
 	c.MySQL.DataSource = "user:pw@tcp(127.0.0.1:3306)/db"
@@ -51,7 +51,7 @@ func TestNewServiceContext_MySQLDialFail(t *testing.T) {
 }
 
 // TestNewServiceContext_UnparsableDSN 结构不完整（缺库名分隔符）的 DSN
-// 在 sql.Open 即报错（go-sql-driver 急切解析），走「连接数据库失败」panic 分支。
+// 在 sql.Open 即报错（go-sql-driver 急切解析），走 "failed to connect to database" panic 分支。
 func TestNewServiceContext_UnparsableDSN(t *testing.T) {
 	var c config.Config
 	c.MySQL.DataSource = "not-a-dsn"

@@ -96,7 +96,7 @@ func TestGetGameById_TruncatedResponseBody(t *testing.T) {
 }
 
 // TestGetGameByIdOnce_InvalidGameId gameId 含控制字符 → 构造请求即失败
-// → kindCanceled「创建请求失败」。
+// → kindCanceled "create request failed".
 func TestGetGameByIdOnce_InvalidGameId(t *testing.T) {
 	c := NewGameCatalogClient("http://127.0.0.1:1", time.Second)
 	_, err := c.getGameByIdOnce(context.Background(), "bad\x00id")

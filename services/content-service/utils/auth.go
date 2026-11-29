@@ -8,50 +8,50 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTClaims JWT 载荷
+// JWTClaims JWT payload
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth 认证工具
+// Auth authentication helper
 type Auth struct {
 	jwtSecret []byte
 }
 
-// NewAuth 创建认证工具
+// NewAuth creates an authentication helper
 func NewAuth(jwtSecret string) *Auth {
 	return &Auth{
 		jwtSecret: []byte(jwtSecret),
 	}
 }
 
-// ParseToken 解析JWT令牌
+// ParseToken parses a JWT token
 func (a *Auth) ParseToken(tokenString string) (*JWTClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("不支持的签名方法: %v", token.Header["alg"])
+			return nil, fmt.Errorf("unsupported signing method: %v", token.Header["alg"])
 		}
 		return a.jwtSecret, nil
 	})
 
 	if err != nil {
-		return nil, fmt.Errorf("解析令牌失败: %w", err)
+		return nil, fmt.Errorf("failed to parse token: %w", err)
 	}
 
 	if claims, ok := token.Claims.(*JWTClaims); ok && token.Valid {
-		// 检查令牌是否过期
+		// Check whether the token has expired
 		if claims.ExpiresAt != nil && claims.ExpiresAt.Before(time.Now()) {
-			return nil, errors.New("令牌已过期")
+			return nil, errors.New("token has expired")
 		}
 		return claims, nil
 	}
 
-	return nil, errors.New("无效的令牌")
+	return nil, errors.New("invalid token")
 }
 
-// ValidateToken 验证令牌有效性
+// ValidateToken validates a token
 func (a *Auth) ValidateToken(tokenString string) (bool, error) {
 	_, err := a.ParseToken(tokenString)
 	if err != nil {
@@ -60,7 +60,7 @@ func (a *Auth) ValidateToken(tokenString string) (bool, error) {
 	return true, nil
 }
 
-// GetUserIdFromToken 从令牌中获取用户ID
+// GetUserIdFromToken gets the user ID from a token
 func (a *Auth) GetUserIdFromToken(tokenString string) (int64, error) {
 	claims, err := a.ParseToken(tokenString)
 	if err != nil {

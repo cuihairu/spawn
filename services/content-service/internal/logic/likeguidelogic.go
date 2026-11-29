@@ -32,19 +32,19 @@ func (l *LikeGuideLogic) LikeGuide(req *types.LikeGuideRequest) (resp *types.Lik
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.LikeGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("get guide failed: %v", err)
 		return &types.LikeGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "点赞失败",
+			Message: "failed to like",
 		}, nil
 	}
 	if !guide.IsPublished {
 		return &types.LikeGuideResponse{
 			Code:    http.StatusNotFound,
-			Message: "攻略不存在",
+			Message: "guide not found",
 		}, nil
 	}
 
@@ -53,19 +53,19 @@ func (l *LikeGuideLogic) LikeGuide(req *types.LikeGuideRequest) (resp *types.Lik
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.LikeGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("like guide failed: %v", err)
 		return &types.LikeGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "点赞失败",
+			Message: "failed to like",
 		}, nil
 	}
 
 	return &types.LikeGuideResponse{
 		Code:    http.StatusOK,
-		Message: "点赞成功",
+		Message: "liked successfully",
 		Likes:   likes,
 	}, nil
 }

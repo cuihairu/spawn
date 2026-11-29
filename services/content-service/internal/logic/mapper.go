@@ -5,7 +5,7 @@ import (
 	"github.com/tappi/tappi/services/content-service/model"
 )
 
-// Guide转换函数
+// Guide conversion helpers
 func modelGuideToType(m *model.Guide) types.Guide {
 	if m == nil {
 		return types.Guide{}
@@ -38,7 +38,9 @@ func modelGuidesToTypes(models []*model.Guide) []types.Guide {
 	return result
 }
 
-// normalizeGuideFormat 校验攻略内容格式：空值归一为 text，仅允许 text/markdown，其余返回空串表示非法
+// normalizeGuideFormat validates the guide content format: an empty value
+// normalizes to text, only text/markdown are allowed, and anything else
+// returns an empty string meaning invalid.
 func normalizeGuideFormat(format string) string {
 	switch format {
 	case "", "text":
@@ -50,7 +52,7 @@ func normalizeGuideFormat(format string) string {
 	}
 }
 
-// Comment转换函数
+// Comment conversion helpers
 func modelCommentToType(m *model.Comment) types.Comment {
 	if m == nil {
 		return types.Comment{}

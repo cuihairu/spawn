@@ -6,14 +6,16 @@ import (
 	"time"
 )
 
-// GuideFavorite 用户-攻略收藏关系（主键 (user_id, guide_id) 天然幂等去重）。
+// GuideFavorite user-guide favorite relation (PK (user_id, guide_id) gives
+// natural idempotent dedup).
 type GuideFavorite struct {
 	UserId    int64  `json:"user_id"`
 	GuideId   int64  `json:"guide_id"`
 	CreatedAt string `json:"created_at"`
 }
 
-// FavoriteStore 攻略收藏仓储接口：ServiceContext 面向接口依赖，测试可注入实现。
+// FavoriteStore guide favorite repository interface: ServiceContext depends
+// on the interface so tests can inject implementations.
 type FavoriteStore interface {
 	Add(userId, guideId int64) error
 	Remove(userId, guideId int64) error
@@ -28,14 +30,16 @@ type FavoriteModel struct {
 	db *sql.DB
 }
 
-// NewFavoriteModel 创建收藏模型（连接池钳制为 1，与 GuideModel 同款）。
+// NewFavoriteModel creates the favorite model (pool clamped to 1, same as
+// GuideModel).
 func NewFavoriteModel(db *sql.DB) *FavoriteModel {
 	db.SetMaxOpenConns(1)
 	return &FavoriteModel{db: db}
 }
 
-// CreateFavoritesTable 创建收藏表。先尝试 SQLite 方言，失败回落 MySQL
-// （与 CreateGuidesTable 同款双格式策略）。
+// CreateFavoritesTable creates the favorites table. Tries the SQLite dialect
+// first, falls back to MySQL on failure (same dual-format strategy as
+// CreateGuidesTable).
 func (m *FavoriteModel) CreateFavoritesTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS guide_favorites (
@@ -56,38 +60,39 @@ func (m *FavoriteModel) CreateFavoritesTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建收藏表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("create favorites table failed (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 
 	return nil
 }
 
-// Add 收藏攻略：主键去重，重复收藏静默幂等。
+// Add favorites a guide: PK dedup, repeat favorites are silently idempotent.
 func (m *FavoriteModel) Add(userId, guideId int64) error {
 	now := time.Now().Format(time.RFC3339)
 	if _, err := m.db.Exec(
 		`INSERT OR IGNORE INTO guide_favorites (user_id, guide_id, created_at) VALUES (?, ?, ?)`,
 		userId, guideId, now,
 	); err != nil {
-		// SQLite 方言失败回落 MySQL（INSERT IGNORE 同语义）
+		// SQLite dialect failed; fall back to MySQL (INSERT IGNORE, same semantics)
 		if _, err := m.db.Exec(
 			`INSERT IGNORE INTO guide_favorites (user_id, guide_id, created_at) VALUES (?, ?, ?)`,
 			userId, guideId, now,
 		); err != nil {
-			return fmt.Errorf("收藏攻略失败: %w", err)
+			return fmt.Errorf("favorite guide failed: %w", err)
 		}
 	}
 	return nil
 }
 
-// Remove 取消收藏：删除不存在的收藏同样视为成功（幂等）。
+// Remove unfavorites: deleting a nonexistent favorite is also a success
+// (idempotent).
 func (m *FavoriteModel) Remove(userId, guideId int64) error {
 	if _, err := m.db.Exec(
 		`DELETE FROM guide_favorites WHERE user_id = ? AND guide_id = ?`,
 		userId, guideId,
 	); err != nil {
-		return fmt.Errorf("取消收藏失败: %w", err)
+		return fmt.Errorf("unfavorite failed: %w", err)
 	}
 	return nil
 }
@@ -98,7 +103,7 @@ func (m *FavoriteModel) Exists(userId, guideId int64) (bool, error) {
 		`SELECT COUNT(1) FROM guide_favorites WHERE user_id = ? AND guide_id = ?`,
 		userId, guideId,
 	).Scan(&count); err != nil {
-		return false, fmt.Errorf("查询收藏状态失败: %w", err)
+		return false, fmt.Errorf("query favorite status failed: %w", err)
 	}
 	return count > 0, nil
 }
@@ -109,24 +114,26 @@ func (m *FavoriteModel) CountByGuide(guideId int64) (int64, error) {
 		`SELECT COUNT(1) FROM guide_favorites WHERE guide_id = ?`,
 		guideId,
 	).Scan(&count); err != nil {
-		return 0, fmt.Errorf("统计收藏数失败: %w", err)
+		return 0, fmt.Errorf("count favorites failed: %w", err)
 	}
 	return count, nil
 }
 
-// favoriteGuideColumns 与 guideColumns 同列序，但限定表别名 g——
-// 两表都有 created_at，裸列名在 JOIN 下会歧义。
+// favoriteGuideColumns mirrors guideColumns' column order but qualifies the
+// alias g — both tables have created_at, so bare names are ambiguous under
+// a JOIN.
 const favoriteGuideColumns = "g.id, g.game_id, g.game_title, g.title, g.content, g.format, g.summary, " +
 	"g.cover_image, g.author_id, g.author_name, g.tags, g.views, g.likes, g.is_published, g.created_at, g.updated_at"
 
-// ListByUser 按收藏时间新→旧列出用户收藏的攻略，附带总数。
+// ListByUser lists a user's favorited guides newest-to-oldest by favorite
+// time, with total count.
 func (m *FavoriteModel) ListByUser(userId int64, limit, offset int) ([]*Guide, int, error) {
 	var total int
 	if err := m.db.QueryRow(
 		`SELECT COUNT(1) FROM guide_favorites WHERE user_id = ?`,
 		userId,
 	).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计收藏总数失败: %w", err)
+		return nil, 0, fmt.Errorf("count total favorites failed: %w", err)
 	}
 
 	rows, err := m.db.Query(
@@ -138,7 +145,7 @@ func (m *FavoriteModel) ListByUser(userId int64, limit, offset int) ([]*Guide, i
 		userId, limit, offset,
 	)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询收藏列表失败: %w", err)
+		return nil, 0, fmt.Errorf("query favorite list failed: %w", err)
 	}
 	defer rows.Close()
 
@@ -151,7 +158,7 @@ func (m *FavoriteModel) ListByUser(userId int64, limit, offset int) ([]*Guide, i
 			&guide.Content, &guide.Format, &guide.Summary, &guide.CoverImage, &guide.AuthorId,
 			&guide.AuthorName, &tags, &guide.Views, &guide.Likes, &published,
 			&guide.CreatedAt, &guide.UpdatedAt); err != nil {
-			return nil, 0, fmt.Errorf("读取收藏行失败: %w", err)
+			return nil, 0, fmt.Errorf("scan favorite row failed: %w", err)
 		}
 		if guide.Tags, err = decodeStringList(tags); err != nil {
 			return nil, 0, err
@@ -160,7 +167,7 @@ func (m *FavoriteModel) ListByUser(userId int64, limit, offset int) ([]*Guide, i
 		guides = append(guides, guide)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历收藏行失败: %w", err)
+		return nil, 0, fmt.Errorf("iterate favorite rows failed: %w", err)
 	}
 	return guides, total, nil
 }

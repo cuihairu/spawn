@@ -27,31 +27,31 @@ func NewCreateGuideLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Creat
 }
 
 func (l *CreateGuideLogic) CreateGuide(req *types.CreateGuideRequest) (resp *types.CreateGuideResponse, err error) {
-	// 从上下文中获取当前用户ID和名称
+	// Get the current user id and name from the context
 	userId, ok := l.ctx.Value("user_id").(int64)
 	if !ok || userId == 0 {
-		l.Logger.Error("无法从上下文获取用户ID")
-		return nil, httperr.Unauthorized("用户认证失败")
+		l.Logger.Error("failed to get user id from context")
+		return nil, httperr.Unauthorized("authentication failed")
 	}
 
 	username, ok := l.ctx.Value("username").(string)
 	if !ok || username == "" {
-		username = "未知用户"
+		username = "未知用户" // i18n-keep
 	}
 
 	format := normalizeGuideFormat(req.Format)
 	if format == "" {
 		return &types.CreateGuideResponse{
 			Code:    http.StatusBadRequest,
-			Message: "内容格式仅支持 text 或 markdown",
+			Message: "content format only supports text or markdown",
 		}, nil
 	}
 
-	// 从 game-catalog 服务获取游戏名称
-	gameTitle := req.GameId // 默认使用 gameId
+	// Fetch the game title from the game-catalog service
+	gameTitle := req.GameId // fall back to the game id
 	gameInfo, err := l.svcCtx.GameCatalogClient.GetGameById(l.ctx, req.GameId)
 	if err != nil {
-		l.Logger.Errorw("获取游戏信息失败，使用游戏ID作为标题",
+		l.Logger.Errorw("failed to fetch game info, using game id as title",
 			logx.Field("gameId", req.GameId),
 			logx.Field("error", err),
 		)
@@ -77,13 +77,13 @@ func (l *CreateGuideLogic) CreateGuide(req *types.CreateGuideRequest) (resp *typ
 		l.Logger.Errorf("create guide failed: %v", err)
 		return &types.CreateGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "创建攻略失败",
+			Message: "failed to create guide",
 		}, nil
 	}
 
 	return &types.CreateGuideResponse{
 		Code:    http.StatusOK,
-		Message: "创建成功",
+		Message: "created successfully",
 		Data:    modelGuideToType(created),
 	}, nil
 }

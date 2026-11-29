@@ -159,7 +159,7 @@ func TestGetGameById_InvalidJSON(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for invalid json, got game %+v", game)
 	}
-	if !strings.Contains(err.Error(), "解析响应失败") {
+	if !strings.Contains(err.Error(), "parse response failed") {
 		t.Fatalf("expected parse error, got %q", err.Error())
 	}
 }
@@ -176,7 +176,7 @@ func TestGetGameById_UnrecognizedBody(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for unrecognized body, got game %+v", game)
 	}
-	if !strings.Contains(err.Error(), "响应格式无法识别") {
+	if !strings.Contains(err.Error(), "unrecognized response format") {
 		t.Fatalf("expected unrecognized-format error, got %q", err.Error())
 	}
 }

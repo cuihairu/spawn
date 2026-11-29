@@ -28,40 +28,40 @@ func NewCreateCommentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Cre
 }
 
 func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentRequest) (resp *types.CreateCommentResponse, err error) {
-	// 从上下文中获取当前用户ID和名称
+	// Get the current user id and name from the context
 	userId, ok := l.ctx.Value("user_id").(int64)
 	if !ok || userId == 0 {
-		l.Logger.Error("无法从上下文获取用户ID")
-		return nil, httperr.Unauthorized("用户认证失败")
+		l.Logger.Error("failed to get user id from context")
+		return nil, httperr.Unauthorized("authentication failed")
 	}
 
-	// 草稿攻略不允许评论（避免通过评论接口探测草稿存在）
+	// Draft guides must not accept comments (avoid probing draft existence via the comment API)
 	if req.TargetType == "guide" && req.TargetId > 0 {
 		guide, err := l.svcCtx.GuideRepository.Get(req.TargetId)
 		if err != nil {
 			if errors.Is(err, model.ErrGuideNotFound) {
 				return &types.CreateCommentResponse{
 					Code:    http.StatusNotFound,
-					Message: "攻略不存在",
+					Message: "guide not found",
 				}, nil
 			}
 			l.Logger.Errorf("get guide failed: %v", err)
 			return &types.CreateCommentResponse{
 				Code:    http.StatusInternalServerError,
-				Message: "创建评论失败",
+				Message: "failed to create comment",
 			}, nil
 		}
 		if !guide.IsPublished {
 			return &types.CreateCommentResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 	}
 
 	username, ok := l.ctx.Value("username").(string)
 	if !ok || username == "" {
-		username = "未知用户"
+		username = "未知用户" // i18n-keep
 	}
 
 	comment := &model.Comment{
@@ -79,13 +79,13 @@ func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentRequest) (res
 		l.Logger.Errorf("create comment failed: %v", err)
 		return &types.CreateCommentResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "创建评论失败",
+			Message: "failed to create comment",
 		}, nil
 	}
 
 	return &types.CreateCommentResponse{
 		Code:    http.StatusOK,
-		Message: "评论成功",
+		Message: "comment created successfully",
 		Data:    modelCommentToType(created),
 	}, nil
 }

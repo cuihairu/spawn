@@ -27,8 +27,8 @@ type ServiceContext struct {
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	// DSN 含 file: 或 .db → SQLite（开发/测试），否则 MySQL（与
-	// user-service.NewServiceContext / game-catalog 同款探测）。
+	// DSN containing file: or .db means SQLite (dev/test), otherwise MySQL
+	// (same detection as user-service.NewServiceContext / game-catalog).
 	var db *sql.DB
 	var err error
 
@@ -40,39 +40,40 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		db, err = sql.Open("mysql", dataSource)
 	}
 	if err != nil {
-		panic(fmt.Sprintf("连接数据库失败: %v", err))
+		panic(fmt.Sprintf("failed to connect to database: %v", err))
 	}
 
-	// 启动期连通性检查，失败快速终止
+	// Startup connectivity check, fail fast
 	if err := db.Ping(); err != nil {
-		panic(fmt.Sprintf("数据库连接测试失败: %v", err))
+		panic(fmt.Sprintf("database connection test failed: %v", err))
 	}
 
 	guideModel := model.NewGuideModel(db)
 	commentModel := model.NewCommentModel(db)
 	favoriteModel := model.NewFavoriteModel(db)
 
-	// 建表 + 空表写入内嵌种子（首次启动初始化演示内容）
+	// Create tables + seed empty tables with embedded data (initializes demo
+	// content on first startup)
 	if err := guideModel.CreateGuidesTable(); err != nil {
-		panic(fmt.Sprintf("创建攻略表失败: %v", err))
+		panic(fmt.Sprintf("failed to create guides table: %v", err))
 	}
 	if err := guideModel.SeedIfEmpty(); err != nil {
-		panic(fmt.Sprintf("初始化攻略种子数据失败: %v", err))
+		panic(fmt.Sprintf("failed to seed guide data: %v", err))
 	}
 	if err := commentModel.CreateCommentsTable(); err != nil {
-		panic(fmt.Sprintf("创建评论表失败: %v", err))
+		panic(fmt.Sprintf("failed to create comments table: %v", err))
 	}
 	if err := commentModel.SeedIfEmpty(); err != nil {
-		panic(fmt.Sprintf("初始化评论种子数据失败: %v", err))
+		panic(fmt.Sprintf("failed to seed comment data: %v", err))
 	}
 	if err := favoriteModel.CreateFavoritesTable(); err != nil {
-		panic(fmt.Sprintf("创建收藏表失败: %v", err))
+		panic(fmt.Sprintf("failed to create favorites table: %v", err))
 	}
 
-	// 初始化认证工具
+	// Initialize the auth helper
 	auth := utils.NewAuth(c.Auth.JWTSecret)
 
-	// 初始化游戏目录服务客户端
+	// Initialize the game catalog service client
 	gameCatalogClient := client.NewGameCatalogClient(
 		c.Services.GameCatalog.BaseURL,
 		time.Duration(c.Services.GameCatalog.Timeout)*time.Millisecond,
@@ -88,8 +89,10 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 }
 
-// ensureSQLiteDir 为 SQLite 文件 DSN 预创建父目录；内存库与无路径 DSN 原样返回。
-// 目录创建失败不在此处报错，交给后续 Ping 暴露真实原因。
+// ensureSQLiteDir pre-creates the parent directory for SQLite file DSNs; in-memory
+// and path-less DSNs are returned unchanged.
+// Directory creation failures are not reported here; the later Ping surfaces the
+// real cause.
 func ensureSQLiteDir(dsn string) string {
 	path := strings.TrimPrefix(dsn, "file:")
 	if i := strings.Index(path, "?"); i >= 0 {

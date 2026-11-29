@@ -17,7 +17,7 @@ import (
 
 // newErrorBranchSvcCtx 建种子数据仓储（guide 1 属于用户 1 且已发布；
 // comment 10 指向不存在的 guide 99999）并装配 ServiceContext。
-// gameCatalogBaseURL 传不可达地址可触发「获取游戏信息失败」回退分支。
+// gameCatalogBaseURL 传不可达地址可触发 "get game info failed" 回退分支。
 func newErrorBranchSvcCtx(t *testing.T, gameCatalogBaseURL string) *svc.ServiceContext {
 	t.Helper()
 
@@ -117,8 +117,8 @@ func TestPublishGuide_Unauthorized(t *testing.T) {
 func TestCreateComment_TargetGuideMissing404(t *testing.T) {
 	l := NewCreateCommentLogic(userCtx(1, "u1"), newErrorBranchSvcCtx(t, ""))
 	resp, err := l.CreateComment(&types.CreateCommentRequest{TargetType: "guide", TargetId: 99999, Content: "x"})
-	if err != nil || resp.Code != http.StatusNotFound || resp.Message != "攻略不存在" {
-		t.Fatalf("resp=%+v err=%v, want 404 攻略不存在", resp, err)
+	if err != nil || resp.Code != http.StatusNotFound || resp.Message != "guide not found" {
+		t.Fatalf("resp=%+v err=%v, want 404 guide not found", resp, err)
 	}
 }
 
@@ -162,8 +162,8 @@ func TestCreateGuide_UsernameFallback(t *testing.T) {
 func TestLikeComment_CommentMissing404(t *testing.T) {
 	l := NewLikeCommentLogic(userCtx(1, "u1"), newErrorBranchSvcCtx(t, ""))
 	resp, err := l.LikeComment(&types.LikeCommentRequest{Id: 424242})
-	if err != nil || resp.Code != http.StatusNotFound || resp.Message != "评论不存在" {
-		t.Fatalf("resp=%+v err=%v, want 404 评论不存在", resp, err)
+	if err != nil || resp.Code != http.StatusNotFound || resp.Message != "comment not found" {
+		t.Fatalf("resp=%+v err=%v, want 404 comment not found", resp, err)
 	}
 }
 

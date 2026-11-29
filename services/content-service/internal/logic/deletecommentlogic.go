@@ -30,7 +30,7 @@ func NewDeleteCommentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Del
 func (l *DeleteCommentLogic) DeleteComment(req *types.DeleteCommentRequest) (resp *types.DeleteCommentResponse, err error) {
 	userId, ok := l.ctx.Value("user_id").(int64)
 	if !ok || userId == 0 {
-		return nil, httperr.Unauthorized("用户认证失败")
+		return nil, httperr.Unauthorized("authentication failed")
 	}
 
 	comment, err := l.svcCtx.CommentRepository.Get(req.Id)
@@ -38,19 +38,19 @@ func (l *DeleteCommentLogic) DeleteComment(req *types.DeleteCommentRequest) (res
 		if errors.Is(err, model.ErrCommentNotFound) {
 			return &types.DeleteCommentResponse{
 				Code:    http.StatusNotFound,
-				Message: "评论不存在",
+				Message: "comment not found",
 			}, nil
 		}
 		l.Logger.Errorf("get comment failed: %v", err)
 		return &types.DeleteCommentResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "删除失败",
+			Message: "failed to delete",
 		}, nil
 	}
 	if comment.UserId != userId {
 		return &types.DeleteCommentResponse{
 			Code:    http.StatusForbidden,
-			Message: "无权限操作",
+			Message: "permission denied",
 		}, nil
 	}
 
@@ -59,18 +59,18 @@ func (l *DeleteCommentLogic) DeleteComment(req *types.DeleteCommentRequest) (res
 		if errors.Is(err, model.ErrCommentNotFound) {
 			return &types.DeleteCommentResponse{
 				Code:    http.StatusNotFound,
-				Message: "评论不存在",
+				Message: "comment not found",
 			}, nil
 		}
 		l.Logger.Errorf("delete comment failed: %v", err)
 		return &types.DeleteCommentResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "删除失败",
+			Message: "failed to delete",
 		}, nil
 	}
 
 	return &types.DeleteCommentResponse{
 		Code:    http.StatusOK,
-		Message: "删除成功",
+		Message: "deleted successfully",
 	}, nil
 }

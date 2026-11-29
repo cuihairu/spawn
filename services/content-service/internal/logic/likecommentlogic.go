@@ -32,36 +32,36 @@ func (l *LikeCommentLogic) LikeComment(req *types.LikeCommentRequest) (resp *typ
 		if errors.Is(err, model.ErrCommentNotFound) {
 			return &types.LikeCommentResponse{
 				Code:    http.StatusNotFound,
-				Message: "评论不存在",
+				Message: "comment not found",
 			}, nil
 		}
 		l.Logger.Errorf("get comment failed: %v", err)
 		return &types.LikeCommentResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "点赞失败",
+			Message: "failed to like",
 		}, nil
 	}
 
-	// 如果评论挂在草稿攻略下，视为不存在
+	// Treat a comment attached to a draft guide as nonexistent
 	if comment.TargetType == "guide" && comment.TargetId > 0 {
 		guide, err := l.svcCtx.GuideRepository.Get(comment.TargetId)
 		if err != nil {
 			if errors.Is(err, model.ErrGuideNotFound) {
 				return &types.LikeCommentResponse{
 					Code:    http.StatusNotFound,
-					Message: "评论不存在",
+					Message: "comment not found",
 				}, nil
 			}
 			l.Logger.Errorf("get guide failed: %v", err)
 			return &types.LikeCommentResponse{
 				Code:    http.StatusInternalServerError,
-				Message: "点赞失败",
+				Message: "failed to like",
 			}, nil
 		}
 		if !guide.IsPublished {
 			return &types.LikeCommentResponse{
 				Code:    http.StatusNotFound,
-				Message: "评论不存在",
+				Message: "comment not found",
 			}, nil
 		}
 	}
@@ -71,19 +71,19 @@ func (l *LikeCommentLogic) LikeComment(req *types.LikeCommentRequest) (resp *typ
 		if errors.Is(err, model.ErrCommentNotFound) {
 			return &types.LikeCommentResponse{
 				Code:    http.StatusNotFound,
-				Message: "评论不存在",
+				Message: "comment not found",
 			}, nil
 		}
 		l.Logger.Errorf("like comment failed: %v", err)
 		return &types.LikeCommentResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "点赞失败",
+			Message: "failed to like",
 		}, nil
 	}
 
 	return &types.LikeCommentResponse{
 		Code:    http.StatusOK,
-		Message: "点赞成功",
+		Message: "liked successfully",
 		Likes:   likes,
 	}, nil
 }

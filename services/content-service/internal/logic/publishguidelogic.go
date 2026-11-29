@@ -30,7 +30,7 @@ func NewPublishGuideLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Publ
 func (l *PublishGuideLogic) PublishGuide(req *types.PublishGuideRequest) (resp *types.PublishGuideResponse, err error) {
 	userId, ok := l.ctx.Value("user_id").(int64)
 	if !ok || userId == 0 {
-		return nil, httperr.Unauthorized("用户认证失败")
+		return nil, httperr.Unauthorized("authentication failed")
 	}
 
 	guide, err := l.svcCtx.GuideRepository.Get(req.Id)
@@ -38,19 +38,19 @@ func (l *PublishGuideLogic) PublishGuide(req *types.PublishGuideRequest) (resp *
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.PublishGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("get guide failed: %v", err)
 		return &types.PublishGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "发布失败",
+			Message: "failed to publish",
 		}, nil
 	}
 	if guide.AuthorId != userId {
 		return &types.PublishGuideResponse{
 			Code:    http.StatusForbidden,
-			Message: "无权限操作",
+			Message: "permission denied",
 		}, nil
 	}
 
@@ -59,18 +59,18 @@ func (l *PublishGuideLogic) PublishGuide(req *types.PublishGuideRequest) (resp *
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.PublishGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("publish guide failed: %v", err)
 		return &types.PublishGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "发布失败",
+			Message: "failed to publish",
 		}, nil
 	}
 
 	return &types.PublishGuideResponse{
 		Code:    http.StatusOK,
-		Message: "发布成功",
+		Message: "published successfully",
 	}, nil
 }

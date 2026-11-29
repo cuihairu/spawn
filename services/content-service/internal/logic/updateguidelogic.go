@@ -30,7 +30,7 @@ func NewUpdateGuideLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Updat
 func (l *UpdateGuideLogic) UpdateGuide(req *types.UpdateGuideRequest) (resp *types.UpdateGuideResponse, err error) {
 	userId, ok := l.ctx.Value("user_id").(int64)
 	if !ok || userId == 0 {
-		return nil, httperr.Unauthorized("用户认证失败")
+		return nil, httperr.Unauthorized("authentication failed")
 	}
 
 	guide, err := l.svcCtx.GuideRepository.Get(req.Id)
@@ -38,19 +38,19 @@ func (l *UpdateGuideLogic) UpdateGuide(req *types.UpdateGuideRequest) (resp *typ
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.UpdateGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("get guide failed: %v", err)
 		return &types.UpdateGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "获取失败",
+			Message: "failed to fetch",
 		}, nil
 	}
 	if guide.AuthorId != userId {
 		return &types.UpdateGuideResponse{
 			Code:    http.StatusForbidden,
-			Message: "无权限操作",
+			Message: "permission denied",
 		}, nil
 	}
 
@@ -76,7 +76,7 @@ func (l *UpdateGuideLogic) UpdateGuide(req *types.UpdateGuideRequest) (resp *typ
 		if format == "" {
 			return &types.UpdateGuideResponse{
 				Code:    http.StatusBadRequest,
-				Message: "内容格式仅支持 text 或 markdown",
+				Message: "content format only supports text or markdown",
 			}, nil
 		}
 		updates["format"] = format
@@ -87,19 +87,19 @@ func (l *UpdateGuideLogic) UpdateGuide(req *types.UpdateGuideRequest) (resp *typ
 		if errors.Is(err, model.ErrGuideNotFound) {
 			return &types.UpdateGuideResponse{
 				Code:    http.StatusNotFound,
-				Message: "攻略不存在",
+				Message: "guide not found",
 			}, nil
 		}
 		l.Logger.Errorf("update guide failed: %v", err)
 		return &types.UpdateGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "更新失败",
+			Message: "failed to update",
 		}, nil
 	}
 
 	return &types.UpdateGuideResponse{
 		Code:    http.StatusOK,
-		Message: "更新成功",
+		Message: "updated successfully",
 		Data:    modelGuideToType(updated),
 	}, nil
 }

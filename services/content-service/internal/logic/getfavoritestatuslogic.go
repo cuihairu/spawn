@@ -24,15 +24,17 @@ func NewGetFavoriteStatusLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
-// GetFavoriteStatus 查询当前用户对攻略的收藏状态。匿名访问只返回收藏总数
-// （favorited=false），登录后（AuthMiddleware 可选令牌）才给出个人状态。
+// GetFavoriteStatus queries the current user's favorite status for a guide.
+// Anonymous access only returns the total favorite count (favorited=false);
+// the personal status is provided only when signed in (optional token via
+// AuthMiddleware).
 func (l *GetFavoriteStatusLogic) GetFavoriteStatus(req *types.FavoriteGuideRequest) (resp *types.FavoriteGuideResponse, err error) {
 	count, err := l.svcCtx.FavoriteRepository.CountByGuide(req.Id)
 	if err != nil {
 		l.Logger.Errorf("count favorites failed: %v", err)
 		return &types.FavoriteGuideResponse{
 			Code:    http.StatusInternalServerError,
-			Message: "查询收藏状态失败",
+			Message: "failed to get favorite status",
 		}, nil
 	}
 
@@ -44,7 +46,7 @@ func (l *GetFavoriteStatusLogic) GetFavoriteStatus(req *types.FavoriteGuideReque
 			l.Logger.Errorf("check favorite failed: %v", err)
 			return &types.FavoriteGuideResponse{
 				Code:    http.StatusInternalServerError,
-				Message: "查询收藏状态失败",
+				Message: "failed to get favorite status",
 			}, nil
 		}
 		favorited = exists
@@ -52,7 +54,7 @@ func (l *GetFavoriteStatusLogic) GetFavoriteStatus(req *types.FavoriteGuideReque
 
 	return &types.FavoriteGuideResponse{
 		Code:      http.StatusOK,
-		Message:   "获取成功",
+		Message:   "fetched successfully",
 		Favorited: favorited,
 		Count:     count,
 	}, nil

@@ -123,8 +123,8 @@ func TestAuthMiddleware_InvalidAuthScheme401(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if !strings.Contains(rr.Body.String(), "无效的令牌格式") {
-		t.Fatalf("body = %s, want 无效的令牌格式", rr.Body.String())
+	if !strings.Contains(rr.Body.String(), "Invalid token format") {
+		t.Fatalf("body = %s, want Invalid token format", rr.Body.String())
 	}
 }
 
@@ -145,8 +145,8 @@ func TestAuthMiddleware_EmptyBearerToken401(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if !strings.Contains(rr.Body.String(), "令牌不能为空") {
-		t.Fatalf("body = %s, want 令牌不能为空", rr.Body.String())
+	if !strings.Contains(rr.Body.String(), "Token cannot be empty") {
+		t.Fatalf("body = %s, want Token cannot be empty", rr.Body.String())
 	}
 }
 
@@ -196,8 +196,8 @@ func TestAuthMiddleware_WriteInvalidToken401(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if !strings.Contains(rr.Body.String(), "无效的令牌") {
-		t.Fatalf("body = %s, want 无效的令牌", rr.Body.String())
+	if !strings.Contains(rr.Body.String(), "Invalid token") {
+		t.Fatalf("body = %s, want Invalid token", rr.Body.String())
 	}
 }
 

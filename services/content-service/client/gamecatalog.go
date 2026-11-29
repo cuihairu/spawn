@@ -14,19 +14,19 @@ import (
 	"github.com/tappi/tappi/services/content-service/internal/metrics"
 )
 
-// 默认熔断与重试参数（CLN-004：取值上移 pkg/resilience 默认值）。
+// Default breaker and retry parameters (CLN-004: values lifted to the pkg/resilience defaults).
 const (
-	defaultMaxAttempts = resilience.DefaultMaxAttempts // 单次调用最多尝试次数（含首次）
-	defaultBaseDelay   = resilience.DefaultBaseDelay   // 重试基础退避
-	defaultMaxDelay    = resilience.DefaultMaxDelay    // 重试退避上限
-	defaultMaxFailures = resilience.DefaultMaxFailures // 连续失败熔断阈值
-	defaultCooldown    = resilience.DefaultCooldown    // 熔断开启后的冷却时长
+	defaultMaxAttempts = resilience.DefaultMaxAttempts // max attempts per call (including the first)
+	defaultBaseDelay   = resilience.DefaultBaseDelay   // base retry backoff delay
+	defaultMaxDelay    = resilience.DefaultMaxDelay    // retry backoff upper bound
+	defaultMaxFailures = resilience.DefaultMaxFailures // consecutive-failure breaker threshold
+	defaultCooldown    = resilience.DefaultCooldown    // cooldown after the breaker opens
 )
 
-// ErrBreakerOpen 熔断器处于开启状态时快速失败返回的错误。
-var ErrBreakerOpen = errors.New("熔断已开启，快速失败")
+// ErrBreakerOpen is the error returned when failing fast because the breaker is open.
+var ErrBreakerOpen = errors.New("breaker open, fail fast")
 
-// GameCatalogClient 游戏目录服务客户端
+// GameCatalogClient is the game catalog service client.
 type GameCatalogClient struct {
 	baseURL    string
 	httpClient *http.Client
@@ -36,7 +36,7 @@ type GameCatalogClient struct {
 	metrics    *clientMetrics
 }
 
-// GameInfo 游戏基本信息
+// GameInfo holds basic game information.
 type GameInfo struct {
 	Id         string   `json:"id"`
 	Title      string   `json:"title"`
@@ -45,11 +45,11 @@ type GameInfo struct {
 	Platforms  []string `json:"platforms"`
 }
 
-// responsePayload 兼容两种返回格式：
-//   - game-catalog 实际返回：{"game": {...}}（GET /games/:id）
-//   - 早期文档约定的旧格式：{"code": 200, "message": "...", "data": {...}}
+// responsePayload accommodates two response formats:
+//   - what game-catalog actually returns: {"game": {...}} (GET /games/:id)
+//   - the legacy format from early docs: {"code": 200, "message": "...", "data": {...}}
 //
-// Code/Data/Game 均用指针以区分字段缺失与零值。
+// Code/Data/Game are pointers to distinguish missing fields from zero values.
 type responsePayload struct {
 	Code    *int      `json:"code"`
 	Message string    `json:"message"`
@@ -57,12 +57,12 @@ type responsePayload struct {
 	Game    *GameInfo `json:"game"`
 }
 
-// NewGameCatalogClient 创建游戏目录服务客户端（使用默认熔断与重试参数）。
+// NewGameCatalogClient creates a game catalog service client (with default breaker and retry parameters).
 func NewGameCatalogClient(baseURL string, timeout time.Duration) *GameCatalogClient {
 	return newGameCatalogClient(baseURL, timeout, defaultClientOptions())
 }
 
-// newGameCatalogClient 创建客户端，允许测试注入重试参数、熔断器与休眠函数。
+// newGameCatalogClient builds the client, letting tests inject retry parameters, a breaker, and a sleep function.
 func newGameCatalogClient(baseURL string, timeout time.Duration, opts clientOptions) *GameCatalogClient {
 	opts.retry = opts.retry.Normalize()
 	if opts.sleep == nil {
@@ -74,7 +74,7 @@ func newGameCatalogClient(baseURL string, timeout time.Duration, opts clientOpti
 	if opts.metrics == nil {
 		opts.metrics = defaultMetrics
 	}
-	// 接入熔断状态指标（客户端 metrics + 服务内部 metrics）。
+	// Wire up breaker state metrics (client metrics + service-internal metrics).
 	attachBreakerMetrics(opts.breaker, opts.metrics)
 
 	return &GameCatalogClient{
@@ -89,7 +89,7 @@ func newGameCatalogClient(baseURL string, timeout time.Duration, opts clientOpti
 	}
 }
 
-// internalStatusOf 将调用结果映射为内部 metrics 的状态标签。
+// internalStatusOf maps a call result to the status label of the internal metrics.
 func internalStatusOf(r resilience.Result) string {
 	switch r {
 	case resilience.ResultSuccess:
@@ -109,9 +109,9 @@ func internalStatusOf(r resilience.Result) string {
 	}
 }
 
-// GetGameById 根据游戏ID获取游戏信息。
-// 瞬时错误（网络错误、5xx、429、业务错误码）按指数退避重试；
-// 熔断开启时快速失败。失败降级（调用方用 gameId 作标题）的语义保持不变。
+// GetGameById fetches game info by game ID.
+// Transient errors (network errors, 5xx, 429, business error codes) are retried with exponential backoff;
+// the breaker fails fast when open. Failure-fallback semantics (caller uses gameId as title) stay unchanged.
 func (c *GameCatalogClient) GetGameById(ctx context.Context, gameId string) (*GameInfo, error) {
 	start := time.Now()
 	defer func() {
@@ -142,45 +142,45 @@ func (c *GameCatalogClient) GetGameById(ctx context.Context, gameId string) (*Ga
 	return game, nil
 }
 
-// getGameByIdOnce 发起单次请求并按错误类别返回。
+// getGameByIdOnce issues a single request and returns errors by category.
 func (c *GameCatalogClient) getGameByIdOnce(ctx context.Context, gameId string) (*GameInfo, error) {
 	url := fmt.Sprintf("%s/games/%s", c.baseURL, gameId)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, resilience.NewError(kindCanceled, fmt.Sprintf("创建请求失败: %v", err))
+		return nil, resilience.NewError(kindCanceled, fmt.Sprintf("create request failed: %v", err))
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		// 调用方上下文已取消/超时：不算服务故障。
+		// Caller context canceled/timed out: not a service fault.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, resilience.NewError(kindCanceled, fmt.Sprintf("请求失败: %v", err))
+			return nil, resilience.NewError(kindCanceled, fmt.Sprintf("request failed: %v", err))
 		}
-		return nil, resilience.NewError(kindTransient, fmt.Sprintf("请求失败: %v", err))
+		return nil, resilience.NewError(kindTransient, fmt.Sprintf("request failed: %v", err))
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		// 读取响应体失败通常是连接中断，属于瞬时错误。
-		return nil, resilience.NewError(kindTransient, fmt.Sprintf("读取响应失败: %v", err))
+		// Body read failures usually mean a broken connection; transient.
+		return nil, resilience.NewError(kindTransient, fmt.Sprintf("read response failed: %v", err))
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, resilience.NewError(
 			statusKind(resp.StatusCode),
-			fmt.Sprintf("请求失败，状态码: %d, 响应: %s", resp.StatusCode, string(body)),
+			fmt.Sprintf("request failed, status: %d, body: %s", resp.StatusCode, string(body)),
 		)
 	}
 
 	var payload responsePayload
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, resilience.NewError(kindContract, fmt.Sprintf("解析响应失败: %v", err))
+		return nil, resilience.NewError(kindContract, fmt.Sprintf("parse response failed: %v", err))
 	}
 
 	if payload.Code != nil && *payload.Code != http.StatusOK {
-		return nil, resilience.NewError(kindTransient, fmt.Sprintf("获取游戏信息失败: %s", payload.Message))
+		return nil, resilience.NewError(kindTransient, fmt.Sprintf("get game info failed: %s", payload.Message))
 	}
 
 	if payload.Game != nil {
@@ -190,5 +190,5 @@ func (c *GameCatalogClient) getGameByIdOnce(ctx context.Context, gameId string) 
 		return payload.Data, nil
 	}
 
-	return nil, resilience.NewError(kindContract, fmt.Sprintf("响应格式无法识别: %s", string(body)))
+	return nil, resilience.NewError(kindContract, fmt.Sprintf("unrecognized response format: %s", string(body)))
 }

@@ -29,8 +29,9 @@ func main() {
 	}
 }
 
-// run 装配并启动服务；配置加载失败以错误返回（替代原先的 MustLoad panic），
-// 使 main 能以非零退出码结束。服务器启动后阻塞直至进程退出。
+// run wires and starts the service; a config-load failure is returned as an
+// error (replacing the earlier MustLoad panic) so main can exit with a
+// nonzero status. The server blocks until the process exits after startup.
 func run() error {
 	flag.Parse()
 
@@ -42,14 +43,15 @@ func run() error {
 	server := rest.MustNewServer(c.RestConf)
 	defer server.Stop()
 
-	// 错误信封映射：httperr.Error 之类错误按其携带的 HTTP 状态回信封
-	// （与 community/data-panel 同款），认证失败统一 HTTP 401。
+	// Error-envelope mapping: errors like httperr.Error respond with their
+	// HTTP status (same as community/data-panel); auth failures always
+	// respond with HTTP 401.
 	httpx.SetErrorHandlerCtx(httperr.ErrorHandler)
 
 	ctx := svc.NewServiceContext(c)
 	handler.RegisterHandlers(server, ctx)
 
-	// 注册全局中间件
+	// Register global middleware
 	server.Use(func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			middleware.AuthMiddleware(ctx)(next).ServeHTTP(w, r)

@@ -5,9 +5,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// 跨服务调用指标（content-service 专用）
+// Cross-service call metrics (content-service specific)
 var (
-	// GameCatalogClientCallsTotal 记录对 game-catalog 服务的调用总数
+	// GameCatalogClientCallsTotal records the total number of calls to the
+	// game-catalog service
 	// label: method (GetGameById), status (success/timeout/circuit_open/retry_exhausted/parse_error)
 	GameCatalogClientCallsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
@@ -17,7 +18,8 @@ var (
 		[]string{"method", "status"},
 	)
 
-	// GameCatalogClientCallDurationSeconds 记录跨服务调用延迟（秒）
+	// GameCatalogClientCallDurationSeconds records cross-service call latency
+	// (seconds)
 	// label: method (GetGameById)
 	GameCatalogClientCallDurationSeconds = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -28,7 +30,8 @@ var (
 		[]string{"method"},
 	)
 
-	// CircuitBreakerState 熔断器当前状态（0=closed, 1=half-open, 2=open）
+	// CircuitBreakerState current state of the circuit breaker
+	// (0=closed, 1=half-open, 2=open)
 	// label: name (game_catalog)
 	CircuitBreakerState = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
@@ -38,7 +41,8 @@ var (
 		[]string{"name"},
 	)
 
-	// CircuitBreakerTransitionsTotal 熔断器状态迁移总数
+	// CircuitBreakerTransitionsTotal total number of circuit breaker state
+	// transitions
 	// label: name (game_catalog), from_state, to_state
 	CircuitBreakerTransitionsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
@@ -50,7 +54,8 @@ var (
 )
 
 const (
-	// 熔断器状态常量（与 Gauge 值对应，匹配 client/metrics.go 的映射）
+	// Circuit breaker state constants (corresponding to the Gauge values,
+	// matching the mapping in client/metrics.go)
 	CircuitStateClosed   = 0
 	CircuitStateHalfOpen = 1
 	CircuitStateOpen     = 2

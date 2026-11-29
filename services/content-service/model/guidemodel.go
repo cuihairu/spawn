@@ -21,7 +21,7 @@ type Guide struct {
 	GameTitle   string   `json:"game_title"`
 	Title       string   `json:"title"`
 	Content     string   `json:"content"`
-	Format      string   `json:"format"` // text/markdown，缺省 text
+	Format      string   `json:"format"` // text/markdown, default text
 	Summary     string   `json:"summary"`
 	CoverImage  string   `json:"cover_image"`
 	AuthorId    int64    `json:"author_id"`
@@ -39,31 +39,36 @@ type GuideFilter struct {
 	AuthorId      int64
 	Tag           string
 	Keyword       string
-	Sort          string // ""=默认 id 升序；newest/likes/views
+	Sort          string // ""=default id ascending; newest/likes/views
 	Page          int
 	PageSize      int
 	PublishedOnly bool
 }
 
-// 缓存参数：进程内 TTL+LRU（设计决策见 docs/development-guide.md
-// 「数据库集成 → 设计决策」）。60s TTL 同时兜底任何失效遗漏的最终一致性。
+// Cache params: in-process TTL+LRU (design rationale in docs/development-guide.md,
+// "Database Integration -> Design Decisions"). The 60s TTL also backstops eventual
+// consistency for any missed invalidation.
 const (
 	defaultGuideCacheTTL = 60 * time.Second
 	defaultGuideCacheMax = 4096
 )
 
-// GuideModel 攻略数据访问层（MySQL/SQLite 双驱动，表结构见 CreateGuidesTable）。
-// Get 读进程内缓存；Create/Update/Publish/Like/IncrementViews 走统一失效点；
-// 不做负缓存（未找到/错误不写入）。List 每次全量读取后应用侧过滤——攻略为
-// 数百行量级，且分页钳制语义需与原内存仓保持一致，不下推 SQL。
-// 单实例部署 + SQLite 文件库/内存库的多连接隔离：连接池钳制为 1，
-// 串行化数据库访问（写速率低，非瓶颈）。
+// GuideModel guide data access layer (dual MySQL/SQLite driver; schema in
+// CreateGuidesTable). Get reads the in-process cache; Create/Update/Publish/
+// Like/IncrementViews go through unified invalidation; no negative caching
+// (not-found/errors are not cached). List reads all rows then filters in the
+// app layer — guides are on the order of hundreds of rows and pagination
+// clamping semantics must match the original in-memory repo, so it is not
+// pushed down to SQL. Single-instance deployment + multi-connection isolation
+// for SQLite file/in-memory DBs: pool clamped to 1, serializing DB access
+// (low write rate, not a bottleneck).
 type GuideModel struct {
 	db    *sql.DB
 	cache *cache.Cache[string, Guide]
 }
 
-// GuideStore 攻略仓储接口：ServiceContext 面向接口依赖，测试可注入故障实现。
+// GuideStore guide repository interface: ServiceContext depends on the
+// interface so tests can inject fault implementations.
 type GuideStore interface {
 	List(filter GuideFilter) ([]*Guide, int)
 	Get(id int64) (*Guide, error)
@@ -76,7 +81,7 @@ type GuideStore interface {
 
 var _ GuideStore = (*GuideModel)(nil)
 
-// NewGuideModel 创建攻略模型（缓存默认开启；连接池钳制为 1）
+// NewGuideModel creates the guide model (cache on by default; pool clamped to 1)
 func NewGuideModel(db *sql.DB) *GuideModel {
 	db.SetMaxOpenConns(1)
 	return &GuideModel{
@@ -87,8 +92,9 @@ func NewGuideModel(db *sql.DB) *GuideModel {
 
 const guideColumns = "id, game_id, game_title, title, content, format, summary, cover_image, author_id, author_name, tags, views, likes, is_published, created_at, updated_at"
 
-// CreateGuidesTable 创建攻略表（开发使用）。先尝试 SQLite 方言，失败回落
-// MySQL（与 user-service.CreateUsersTable 同款双格式策略）。
+// CreateGuidesTable creates the guides table (for development). Tries the
+// SQLite dialect first, falls back to MySQL on failure (same dual-format
+// strategy as user-service.CreateUsersTable).
 func (m *GuideModel) CreateGuidesTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS guides (
@@ -133,15 +139,15 @@ func (m *GuideModel) CreateGuidesTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建攻略表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("create guides table failed (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 
 	return nil
 }
 
-// Seed 按给定条目写入攻略（显式保留 id，跳过 nil 与非正 id），
-// 供内嵌种子初始化与测试装载。
+// Seed inserts guides from the given entries (explicitly preserving id,
+// skipping nil and non-positive ids), for embedded seed init and test loading.
 func (m *GuideModel) Seed(guides []*Guide) error {
 	for _, guide := range guides {
 		if guide == nil || guide.Id <= 0 {
@@ -154,11 +160,12 @@ func (m *GuideModel) Seed(guides []*Guide) error {
 	return nil
 }
 
-// SeedIfEmpty 表为空时写入内嵌种子数据（首次启动初始化演示内容）。
+// SeedIfEmpty writes embedded seed data when the table is empty (demo content
+// on first startup).
 func (m *GuideModel) SeedIfEmpty() error {
 	var count int
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM guides`).Scan(&count); err != nil {
-		return fmt.Errorf("统计攻略数失败: %w", err)
+		return fmt.Errorf("count guides failed: %w", err)
 	}
 	if count > 0 {
 		return nil
@@ -167,7 +174,8 @@ func (m *GuideModel) SeedIfEmpty() error {
 }
 
 func (m *GuideModel) insertRow(guide *Guide) error {
-	// Seed 显式保留 id（自增序从最大 id 之后继续），与原内存仓装载语义一致
+	// Seed preserves id explicitly (autoincrement continues after the max id),
+	// matching the original in-memory repo load semantics
 	if guide.Format == "" {
 		guide.Format = "text"
 	}
@@ -181,12 +189,13 @@ func (m *GuideModel) insertRow(guide *Guide) error {
 		guide.CreatedAt, guide.UpdatedAt,
 	)
 	if err != nil {
-		return fmt.Errorf("写入攻略失败: %w", err)
+		return fmt.Errorf("insert guide failed: %w", err)
 	}
 	return nil
 }
 
-// encodeStringList 序列化字符串数组为 JSON 文本（nil 归一为空数组）。
+// encodeStringList serializes a string slice to JSON text (nil normalized to
+// an empty array).
 func encodeStringList(list []string) string {
 	if list == nil {
 		list = []string{}
@@ -195,14 +204,15 @@ func encodeStringList(list []string) string {
 	return string(b)
 }
 
-// decodeStringList 反序列化 JSON 文本为字符串数组（空串视为空数组）。
+// decodeStringList deserializes JSON text into a string slice (empty string
+// treated as an empty array).
 func decodeStringList(raw string) ([]string, error) {
 	if raw == "" {
 		return []string{}, nil
 	}
 	var list []string
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil, fmt.Errorf("解析攻略数组字段失败: %w", err)
+		return nil, fmt.Errorf("decode guide array field failed: %w", err)
 	}
 	return list, nil
 }
@@ -214,7 +224,8 @@ func boolToInt(b bool) int {
 	return 0
 }
 
-// cloneGuide 深拷贝 Guide 值（切片字段单独复制，杜绝别名共享）。
+// cloneGuide deep-copies a Guide value (slice fields copied separately, no
+// aliasing).
 func cloneGuide(g Guide) Guide {
 	g.Tags = append([]string(nil), g.Tags...)
 	return g
@@ -222,7 +233,8 @@ func cloneGuide(g Guide) Guide {
 
 func guideKey(id int64) string { return "id:" + strconv.FormatInt(id, 10) }
 
-// getFromDB 绕过缓存直查数据库（写路径须基于库内真值）。
+// getFromDB queries the DB directly, bypassing the cache (write paths must
+// use persisted truth).
 func (m *GuideModel) getFromDB(id int64) (*Guide, error) {
 	guide := &Guide{}
 	var tags string
@@ -236,7 +248,7 @@ func (m *GuideModel) getFromDB(id int64) (*Guide, error) {
 		return nil, ErrGuideNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询攻略失败: %w", err)
+		return nil, fmt.Errorf("query guide failed: %w", err)
 	}
 	if guide.Tags, err = decodeStringList(tags); err != nil {
 		return nil, err
@@ -245,11 +257,12 @@ func (m *GuideModel) getFromDB(id int64) (*Guide, error) {
 	return guide, nil
 }
 
-// Get 按 id 查找攻略（读缓存）。未命中返回 ErrGuideNotFound 哨兵。
+// Get finds a guide by id (cache-first). Returns the ErrGuideNotFound sentinel
+// on miss.
 func (m *GuideModel) Get(id int64) (*Guide, error) {
 	key := guideKey(id)
 	if cached, ok := m.cache.Get(key); ok {
-		guide := cloneGuide(cached) // 值副本：切片字段深拷，调用方改动不回灌缓存
+		guide := cloneGuide(cached) // value copy: slice fields deep-copied, caller mutations never leak into the cache
 		return &guide, nil
 	}
 
@@ -262,8 +275,10 @@ func (m *GuideModel) Get(id int64) (*Guide, error) {
 	return guide, nil
 }
 
-// Create 新建攻略：重置计数与发布态、写 RFC3339 时间戳，自增主键落库，
-// 失效新行缓存键（负缓存不存在，通常无键可删；防御同 id 重建路径）。
+// Create makes a new guide: resets counters and publish state, writes RFC3339
+// timestamps, inserts with an autoincrement PK, and invalidates the new row's
+// cache key (no negative cache, usually nothing to delete; guards the same-id
+// rebuild path).
 func (m *GuideModel) Create(guide *Guide) (*Guide, error) {
 	if guide == nil {
 		return nil, errors.New("guide payload required")
@@ -290,12 +305,12 @@ func (m *GuideModel) Create(guide *Guide) (*Guide, error) {
 		guide.CreatedAt, guide.UpdatedAt,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("写入攻略失败: %w", err)
+		return nil, fmt.Errorf("insert guide failed: %w", err)
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("获取攻略ID失败: %w", err)
+		return nil, fmt.Errorf("get guide id failed: %w", err)
 	}
 	guide.Id = id
 
@@ -303,9 +318,10 @@ func (m *GuideModel) Create(guide *Guide) (*Guide, error) {
 	return guide, nil
 }
 
-// Update 按字段增量更新：title/content 非空才生效，summary/cover_image
-// 传 string 即生效（允许清空），tags 仅接受 []string；UpdatedAt 刷新。
-// 先绕缓存读库内真值再改，语义与原内存仓一致。
+// Update applies field-level updates: title/content only when non-empty,
+// summary/cover_image on any string (clearing allowed), tags only from
+// []string; UpdatedAt refreshed. Reads persisted truth bypassing the cache
+// first, matching the original in-memory repo.
 func (m *GuideModel) Update(id int64, updates map[string]interface{}) (*Guide, error) {
 	guide, err := m.getFromDB(id)
 	if err != nil {
@@ -339,24 +355,24 @@ func (m *GuideModel) Update(id int64, updates map[string]interface{}) (*Guide, e
 		guide.Title, guide.Content, guide.Format, guide.Summary, guide.CoverImage,
 		encodeStringList(guide.Tags), guide.UpdatedAt, id,
 	); err != nil {
-		return nil, fmt.Errorf("更新攻略失败: %w", err)
+		return nil, fmt.Errorf("update guide failed: %w", err)
 	}
 
 	m.cache.Delete(guideKey(id))
 	return guide, nil
 }
 
-// Publish 发布攻略（is_published=1，UpdatedAt 刷新）。
+// Publish publishes a guide (is_published=1, UpdatedAt refreshed).
 func (m *GuideModel) Publish(id int64) error {
 	result, err := m.db.Exec(
 		`UPDATE guides SET is_published = 1, updated_at = ? WHERE id = ?`,
 		time.Now().Format(time.RFC3339), id,
 	)
 	if err != nil {
-		return fmt.Errorf("发布攻略失败: %w", err)
+		return fmt.Errorf("publish guide failed: %w", err)
 	}
 	if n, err := result.RowsAffected(); err != nil {
-		return fmt.Errorf("确认攻略存在失败: %w", err)
+		return fmt.Errorf("confirm guide exists failed: %w", err)
 	} else if n == 0 {
 		return ErrGuideNotFound
 	}
@@ -365,35 +381,35 @@ func (m *GuideModel) Publish(id int64) error {
 	return nil
 }
 
-// Like 点赞并返回最新计数。
+// Like likes a guide and returns the latest count.
 func (m *GuideModel) Like(id int64) (int, error) {
 	result, err := m.db.Exec(`UPDATE guides SET likes = likes + 1 WHERE id = ?`, id)
 	if err != nil {
-		return 0, fmt.Errorf("点赞攻略失败: %w", err)
+		return 0, fmt.Errorf("like guide failed: %w", err)
 	}
 	if n, err := result.RowsAffected(); err != nil {
-		return 0, fmt.Errorf("确认攻略存在失败: %w", err)
+		return 0, fmt.Errorf("confirm guide exists failed: %w", err)
 	} else if n == 0 {
 		return 0, ErrGuideNotFound
 	}
 
 	var likes int
 	if err := m.db.QueryRow(`SELECT likes FROM guides WHERE id = ?`, id).Scan(&likes); err != nil {
-		return 0, fmt.Errorf("查询攻略点赞数失败: %w", err)
+		return 0, fmt.Errorf("query guide likes failed: %w", err)
 	}
 
 	m.cache.Delete(guideKey(id))
 	return likes, nil
 }
 
-// IncrementViews 浏览数自增。
+// IncrementViews increments the view count.
 func (m *GuideModel) IncrementViews(id int64) error {
 	result, err := m.db.Exec(`UPDATE guides SET views = views + 1 WHERE id = ?`, id)
 	if err != nil {
-		return fmt.Errorf("攻略浏览数自增失败: %w", err)
+		return fmt.Errorf("increment guide views failed: %w", err)
 	}
 	if n, err := result.RowsAffected(); err != nil {
-		return fmt.Errorf("确认攻略存在失败: %w", err)
+		return fmt.Errorf("confirm guide exists failed: %w", err)
 	} else if n == 0 {
 		return ErrGuideNotFound
 	}
@@ -402,12 +418,13 @@ func (m *GuideModel) IncrementViews(id int64) error {
 	return nil
 }
 
-// all 全量读取攻略目录，按 id 升序——原内存仓为插入序，自增 id 恒单调，
-// id 序与插入序严格一致，语义零漂移。
+// all reads the full guide catalog ordered by id ascending — the original
+// in-memory repo used insertion order; autoincrement ids are monotonic so id
+// order strictly equals insertion order, zero semantic drift.
 func (m *GuideModel) all() ([]*Guide, error) {
 	rows, err := m.db.Query(`SELECT ` + guideColumns + ` FROM guides ORDER BY id`)
 	if err != nil {
-		return nil, fmt.Errorf("查询攻略列表失败: %w", err)
+		return nil, fmt.Errorf("query guide list failed: %w", err)
 	}
 	defer rows.Close()
 
@@ -420,7 +437,7 @@ func (m *GuideModel) all() ([]*Guide, error) {
 			&guide.Content, &guide.Format, &guide.Summary, &guide.CoverImage, &guide.AuthorId,
 			&guide.AuthorName, &tags, &guide.Views, &guide.Likes, &published,
 			&guide.CreatedAt, &guide.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("读取攻略行失败: %w", err)
+			return nil, fmt.Errorf("scan guide row failed: %w", err)
 		}
 		if guide.Tags, err = decodeStringList(tags); err != nil {
 			return nil, err
@@ -429,12 +446,13 @@ func (m *GuideModel) all() ([]*Guide, error) {
 		guides = append(guides, guide)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历攻略行失败: %w", err)
+		return nil, fmt.Errorf("iterate guide rows failed: %w", err)
 	}
 	return guides, nil
 }
 
-// List 按过滤条件列出攻略（应用侧过滤 + 分页钳制，非法 page/size 安全降级）。
+// List lists guides by filter (in-app filtering + pagination clamping, invalid
+// page/size degrade safely).
 func (m *GuideModel) List(filter GuideFilter) ([]*Guide, int) {
 	guides, err := m.all()
 	if err != nil {
@@ -456,7 +474,8 @@ func (m *GuideModel) List(filter GuideFilter) ([]*Guide, int) {
 
 	total := len(filtered)
 	start := (filter.Page - 1) * filter.PageSize
-	// 非法分页参数（page<1 或 size<0）钳制为空页/首页，避免负索引切片 panic
+	// invalid paging params (page<1 or size<0) clamp to an empty page/first
+	// page, avoiding a negative-index slice panic
 	if start < 0 {
 		start = 0
 	}
@@ -478,8 +497,9 @@ func (m *GuideModel) List(filter GuideFilter) ([]*Guide, int) {
 	return result, total
 }
 
-// sortGuides 就地排序：newest=新→旧，likes/views=降序，并列按 id 升序；
-// 未知或空值保持原有 id 升序不变。
+// sortGuides sorts in place: newest=new-to-old, likes/views=descending, ties
+// broken by id ascending; unknown or empty values keep the default id
+// ascending order unchanged.
 func sortGuides(guides []*Guide, sortKey string) {
 	less := func(a, b *Guide) bool { return a.Id < b.Id }
 	switch sortKey {
@@ -531,7 +551,8 @@ func matchesGuide(guide *Guide, filter GuideFilter) bool {
 		}
 	}
 
-	// Keyword：标题/摘要/正文任一包含即命中（大小写不敏感，空白关键词不生效）。
+	// Keyword: matches when title/summary/content contains it (case-insensitive,
+	// blank keyword is a no-op).
 	if filter.Keyword != "" {
 		kw := strings.ToLower(filter.Keyword)
 		if !strings.Contains(strings.ToLower(guide.Title+" "+guide.Summary+" "+guide.Content), kw) {
@@ -548,13 +569,13 @@ func defaultSeedGuides() []*Guide {
 			Id:          1,
 			GameId:      "game-elden-ring",
 			GameTitle:   "Elden Ring",
-			Title:       "新手入门指南：如何在交界地存活下来",
-			Content:     "艾尔登法环对新手来说可能很有挑战性。本指南将帮助你了解基础机制、职业选择和前期区域探索技巧...",
-			Summary:     "完整的新手生存指南，包含职业推荐和探索路线",
+			Title:       "新手入门指南：如何在交界地存活下来",                                // i18n-keep
+			Content:     "艾尔登法环对新手来说可能很有挑战性。本指南将帮助你了解基础机制、职业选择和前期区域探索技巧...", // i18n-keep
+			Summary:     "完整的新手生存指南，包含职业推荐和探索路线",                            // i18n-keep
 			CoverImage:  "https://images.tappi.dev/guide-elden-ring-1.jpg",
 			AuthorId:    1001,
-			AuthorName:  "魂系老猎人",
-			Tags:        []string{"新手", "入门", "攻略"},
+			AuthorName:  "魂系老猎人",                    // i18n-keep
+			Tags:        []string{"新手", "入门", "攻略"}, // i18n-keep
 			Views:       15234,
 			Likes:       892,
 			IsPublished: true,
@@ -565,13 +586,13 @@ func defaultSeedGuides() []*Guide {
 			Id:          2,
 			GameId:      "game-valorant",
 			GameTitle:   "Valorant",
-			Title:       "瓦罗兰特枪法训练完全指南",
-			Content:     "想要提升你的枪法吗？本指南包含了详细的准星设置、练习方法和实战技巧...",
-			Summary:     "从基础到进阶的枪法训练方法",
+			Title:       "瓦罗兰特枪法训练完全指南",                         // i18n-keep
+			Content:     "想要提升你的枪法吗？本指南包含了详细的准星设置、练习方法和实战技巧...", // i18n-keep
+			Summary:     "从基础到进阶的枪法训练方法",                        // i18n-keep
 			CoverImage:  "https://images.tappi.dev/guide-valorant-1.jpg",
 			AuthorId:    1002,
-			AuthorName:  "FPS大师",
-			Tags:        []string{"技巧", "训练", "枪法"},
+			AuthorName:  "FPS大师",                    // i18n-keep
+			Tags:        []string{"技巧", "训练", "枪法"}, // i18n-keep
 			Views:       23451,
 			Likes:       1456,
 			IsPublished: true,
