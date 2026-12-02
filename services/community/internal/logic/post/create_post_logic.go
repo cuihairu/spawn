@@ -56,8 +56,8 @@ func (l *CreatePostLogic) CreatePost(req *types.CreatePostReq) (resp *types.Post
 		return nil, err
 	}
 
-	// GP-307 官方身份：审核管理员发言 = 官方帖（author_official 落库，
-	// 公告入口按此聚合；身份由服务端角色判定，客户端不可自报）。
+	// GP-307 official identity: posts by moderation admins = official posts (author_official persisted,
+	// the announcements entry aggregates on it; identity comes from the server-side role, clients cannot self-claim).
 	p, err := l.svcCtx.PostRepo.Create(req.TopicId, userId, username, req)
 	if err != nil {
 		return nil, err

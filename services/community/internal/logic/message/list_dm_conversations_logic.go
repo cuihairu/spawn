@@ -27,7 +27,7 @@ func NewListDMConversationsLogic(ctx context.Context, svcCtx *svc.ServiceContext
 	}
 }
 
-// ListDMConversations 我的会话列表（对端 + 末条消息 + 未读数，按最后活跃倒序）。
+// ListDMConversations lists my conversations (peer + last message + unread count, ordered by last activity descending).
 func (l *ListDMConversationsLogic) ListDMConversations() (resp *types.DMConversationsResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

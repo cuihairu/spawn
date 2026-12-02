@@ -29,8 +29,8 @@ func NewReportPostLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Report
 	}
 }
 
-// ReportPost 举报帖子（登录用户，reason 可选）：目标必须存在；
-// 同一用户对同一目标重复举报由唯一键去重（幂等，不报错）。
+// ReportPost reports a post (logged-in users; reason optional): the target must exist;
+// duplicate reports by the same user on the same target are deduped by a unique key (idempotent, no error).
 func (l *ReportPostLogic) ReportPost(req *types.ReportPostReq) (resp *types.CommonResp, err error) {
 	if req == nil || req.Id <= 0 {
 		return nil, httperr.BadRequest("id required")

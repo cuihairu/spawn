@@ -27,8 +27,8 @@ func NewGetFollowingUsersLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
-// GetFollowingUsers 已关注用户 id 列表（升序）。community 不持有用户资料，
-// 名字等信息由客户端向 user-service 取；空关注返回空数组而非 null。
+// GetFollowingUsers returns the ids of followed users (ascending). community does not own user profiles,
+// names etc. are fetched by the client from user-service; an empty follow set returns an empty array, not null.
 func (l *GetFollowingUsersLogic) GetFollowingUsers() (resp *types.FollowingUsersResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

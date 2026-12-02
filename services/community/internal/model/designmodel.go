@@ -1,9 +1,9 @@
 package model
 
-// DESIGN-001 策划视角游戏拆解库：每游戏一篇结构化拆解（核心循环/进度/经济/
-// 战斗/养成/社交/付费/公平性/值得抄/踩坑），按品类归类聚合（同类横向对比），
-// 讨论区独立评论表。与帖子/话题域分离：拆解是长文档型内容，编辑权在作者，
-// 精选运营位在审核管理员。
+// DESIGN-001 design-perspective game breakdown library: one structured breakdown per game (core loop/progression/economy/
+// combat/character growth/social/monetization/fairness/worth-copying/pitfalls), grouped by category (side-by-side comparison of similar games),
+// with a separate discussion comment table. Kept separate from posts/topics: breakdowns are long-form documents, editable by their author,
+// with the featured slot owned by moderation admins.
 
 import (
 	"database/sql"
@@ -11,11 +11,11 @@ import (
 	"time"
 )
 
-// DesignCategory 品类白名单：品类聚合页按此枚举出页，未知品类拒绝
-// （避免自由文本品类把聚合页拆碎）。
-var DesignCategories = []string{"MMORPG", "MOBA", "SLG", "卡牌", "放置"}
+// DesignCategories is the category whitelist: category pages enumerate from it, unknown categories are rejected
+// (free-text categories would fragment the aggregation pages).
+var DesignCategories = []string{"MMORPG", "MOBA", "SLG", "卡牌", "放置"} // i18n-keep
 
-// ValidDesignCategory 品类校验（创建/更新时用）。
+// ValidDesignCategory validates a category (used on create/update).
 func ValidDesignCategory(c string) bool {
 	for _, v := range DesignCategories {
 		if v == c {
@@ -25,8 +25,8 @@ func ValidDesignCategory(c string) bool {
 	return false
 }
 
-// DesignBreakdown 单篇游戏拆解。结构化字段一一对应拆解模板（每节纯文本，
-// 客户端按标题分节渲染）；Sources 记录公开资料来源，不编造内部数值。
+// DesignBreakdown is one game breakdown. Structured fields map one-to-one onto the breakdown template (plain text per section,
+// the client renders sections by title); Sources records public references, no invented internal numbers.
 type DesignBreakdown struct {
 	Id            int64  `json:"id"`
 	GameTitle     string `json:"game_title"`
@@ -50,7 +50,7 @@ type DesignBreakdown struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
-// DesignComment 拆解讨论区评论（单层，同帖子评论口径）。
+// DesignComment is a breakdown discussion comment (single level, same rules as post comments).
 type DesignComment struct {
 	Id          int64  `json:"id"`
 	BreakdownId int64  `json:"breakdown_id"`
@@ -60,7 +60,7 @@ type DesignComment struct {
 	CreatedAt   string `json:"created_at"`
 }
 
-// DesignCategoryRow 品类聚合行（品类页入口）。
+// DesignCategoryRow is a category aggregation row (category page entry).
 type DesignCategoryRow struct {
 	Category string `json:"category"`
 	Count    int64  `json:"count"`
@@ -70,7 +70,7 @@ const designColumns = `id, game_title, category, summary, core_loop, progression
 	growth_lines, social, monetization, fairness, worth_stealing, pitfalls, sources,
 	author_id, author_name, featured, created_at, updated_at`
 
-// DesignStore 拆解域仓储接口。
+// DesignStore is the breakdown domain repository interface.
 type DesignStore interface {
 	CreateBreakdownsTable() error
 	SeedIfEmpty() error
@@ -89,12 +89,12 @@ type DesignModel struct {
 	db *sql.DB
 }
 
-// NewDesignModel 拆解域模型。
+// NewDesignModel builds the breakdown domain model.
 func NewDesignModel(db *sql.DB) *DesignModel {
 	return &DesignModel{db: db}
 }
 
-// CreateBreakdownsTable 建拆解与讨论区两张表（双方言，幂等）。
+// CreateBreakdownsTable creates the breakdown and discussion tables (dual dialect, idempotent).
 func (m *DesignModel) CreateBreakdownsTable() error {
 	for _, q := range []string{
 		`
@@ -135,9 +135,9 @@ func (m *DesignModel) CreateBreakdownsTable() error {
 		`CREATE INDEX IF NOT EXISTS idx_design_comments_bd ON design_breakdown_comments (breakdown_id, id)`,
 	} {
 		if _, err := m.db.Exec(q); err != nil {
-			// MySQL 方言回落（AUTO_INCREMENT 主键 + ENGINE 声明）
+			// MySQL dialect fallback (AUTO_INCREMENT primary key + ENGINE clause)
 			if !m.createMySQLDesignTables() {
-				return fmt.Errorf("创建拆解表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+				return fmt.Errorf("create breakdown tables failed (tried SQLite and MySQL layouts): %w", err)
 			}
 			return nil
 		}
@@ -145,8 +145,8 @@ func (m *DesignModel) CreateBreakdownsTable() error {
 	return nil
 }
 
-// createMySQLDesignTables MySQL 侧建表（成功返回 true；任一失败返回 false 由
-// 调用方保留 SQLite 错误）。
+// createMySQLDesignTables creates the MySQL-side tables (returns true on success; any failure returns false so the
+// caller can keep the SQLite error).
 func (m *DesignModel) createMySQLDesignTables() bool {
 	queries := []string{
 		`
@@ -211,12 +211,12 @@ func scanDesignRow(row *sql.Row) (*DesignBreakdown, error) {
 		return nil, ErrDesignNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询拆解失败: %w", err)
+		return nil, fmt.Errorf("query breakdown failed: %w", err)
 	}
 	return b, nil
 }
 
-// Create 新建拆解（已登录用户即可发布；时间服务端落定）。
+// Create inserts a new breakdown (any logged-in user may publish; timestamps are set server-side).
 func (m *DesignModel) Create(b *DesignBreakdown) (int64, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	b.CreatedAt, b.UpdatedAt = now, now
@@ -228,12 +228,12 @@ func (m *DesignModel) Create(b *DesignBreakdown) (int64, error) {
 		append(designFields(b), b.CreatedAt, b.UpdatedAt)...,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("写入拆解失败: %w", err)
+		return 0, fmt.Errorf("write breakdown failed: %w", err)
 	}
 	return res.LastInsertId()
 }
 
-// Update 作者全量覆盖编辑（仅作者；时间刷新，featured 不经此路径）。
+// Update is the author's full-overwrite edit (author only; refreshes timestamps; featured is not set through this path).
 func (m *DesignModel) Update(id, authorId int64, b *DesignBreakdown) error {
 	res, err := m.db.Exec(
 		`UPDATE design_breakdowns SET game_title=?, category=?, summary=?, core_loop=?, progression=?,
@@ -245,22 +245,22 @@ func (m *DesignModel) Update(id, authorId int64, b *DesignBreakdown) error {
 		time.Now().UTC().Format(time.RFC3339), id, authorId,
 	)
 	if err != nil {
-		return fmt.Errorf("更新拆解失败: %w", err)
+		return fmt.Errorf("update breakdown failed: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrDesignNotFound // 不区分「不存在」与「非作者」，避免泄露可编辑性
+		return ErrDesignNotFound // not distinguishing "missing" from "not the author", to avoid leaking editability
 	}
 	return nil
 }
 
-// Get 单篇详情（公开读，含未精选）。
+// Get returns one breakdown (public read, including non-featured).
 func (m *DesignModel) Get(id int64) (*DesignBreakdown, error) {
 	row := m.db.QueryRow(`SELECT `+designColumns+` FROM design_breakdowns WHERE id = ?`, id)
 	return scanDesignRow(row)
 }
 
-// List 品类聚合页/精选列表（category 空 = 全品类；featured=true 只看精选）。
-// 返回按 updated_at 倒序 + total。
+// List backs the category page / featured list (empty category = all; featured=true shows only featured).
+// Returns rows ordered by updated_at descending + total.
 func (m *DesignModel) List(category string, featured bool, limit, offset int64) ([]*DesignBreakdown, int64, error) {
 	where := ` WHERE 1=1`
 	args := []any{}
@@ -273,13 +273,13 @@ func (m *DesignModel) List(category string, featured bool, limit, offset int64) 
 	}
 	var total int64
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM design_breakdowns`+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计拆解数失败: %w", err)
+		return nil, 0, fmt.Errorf("count breakdowns failed: %w", err)
 	}
 	q := `SELECT ` + designColumns + ` FROM design_breakdowns` + where +
 		` ORDER BY featured DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?`
 	rows, err := m.db.Query(q, append(args, limit, offset)...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询拆解列表失败: %w", err)
+		return nil, 0, fmt.Errorf("query breakdown list failed: %w", err)
 	}
 	defer rows.Close()
 	out := []*DesignBreakdown{}
@@ -296,12 +296,12 @@ func (m *DesignModel) List(category string, featured bool, limit, offset int64) 
 	return out, total, rows.Err()
 }
 
-// Categories 品类聚合行（品类页入口；按白名单顺序返回，含 0 行品类）。
+// Categories returns category aggregation rows (category page entry; whitelist order preserved, zero-count categories included).
 func (m *DesignModel) Categories() ([]DesignCategoryRow, error) {
 	rows, err := m.db.Query(
 		`SELECT category, COUNT(*) FROM design_breakdowns GROUP BY category`)
 	if err != nil {
-		return nil, fmt.Errorf("聚合品类失败: %w", err)
+		return nil, fmt.Errorf("aggregate categories failed: %w", err)
 	}
 	defer rows.Close()
 	counts := map[string]int64{}
@@ -323,12 +323,12 @@ func (m *DesignModel) Categories() ([]DesignCategoryRow, error) {
 	return out, nil
 }
 
-// SetFeatured 精选运营位（仅审核管理员，幂等）。
+// SetFeatured is the featured slot (moderation admins only, idempotent).
 func (m *DesignModel) SetFeatured(id int64, featured bool) error {
 	res, err := m.db.Exec(`UPDATE design_breakdowns SET featured = ?, updated_at = ? WHERE id = ?`,
 		featured, time.Now().UTC().Format(time.RFC3339), id)
 	if err != nil {
-		return fmt.Errorf("设置精选失败: %w", err)
+		return fmt.Errorf("set featured failed: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrDesignNotFound
@@ -336,7 +336,7 @@ func (m *DesignModel) SetFeatured(id int64, featured bool) error {
 	return nil
 }
 
-// AddComment 讨论区发评论。
+// AddComment posts a discussion comment.
 func (m *DesignModel) AddComment(c *DesignComment) (int64, error) {
 	res, err := m.db.Exec(
 		`INSERT INTO design_breakdown_comments (breakdown_id, author_id, author_name, content, created_at)
@@ -345,12 +345,12 @@ func (m *DesignModel) AddComment(c *DesignComment) (int64, error) {
 		time.Now().UTC().Format(time.RFC3339),
 	)
 	if err != nil {
-		return 0, fmt.Errorf("写入拆解评论失败: %w", err)
+		return 0, fmt.Errorf("write breakdown comment failed: %w", err)
 	}
 	return res.LastInsertId()
 }
 
-// ListComments 讨论区评论列表（id 升序，会话式阅读顺序）。
+// ListComments lists discussion comments (ascending id, conversational reading order).
 func (m *DesignModel) ListComments(breakdownId int64, limit, offset int64) ([]*DesignComment, error) {
 	rows, err := m.db.Query(
 		`SELECT id, breakdown_id, author_id, author_name, content, created_at
@@ -358,7 +358,7 @@ func (m *DesignModel) ListComments(breakdownId int64, limit, offset int64) ([]*D
 		breakdownId, limit, offset,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("查询拆解评论失败: %w", err)
+		return nil, fmt.Errorf("query breakdown comments failed: %w", err)
 	}
 	defer rows.Close()
 	out := []*DesignComment{}
@@ -372,12 +372,12 @@ func (m *DesignModel) ListComments(breakdownId int64, limit, offset int64) ([]*D
 	return out, rows.Err()
 }
 
-// DeleteComment 删除自己的评论（仅作者本人；他人按不存在处理）。
+// DeleteComment deletes one's own comment (author only; other people's read as not found).
 func (m *DesignModel) DeleteComment(id, authorId int64) error {
 	res, err := m.db.Exec(
 		`DELETE FROM design_breakdown_comments WHERE id = ? AND author_id = ?`, id, authorId)
 	if err != nil {
-		return fmt.Errorf("删除拆解评论失败: %w", err)
+		return fmt.Errorf("delete breakdown comment failed: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrDesignCommentNotFound

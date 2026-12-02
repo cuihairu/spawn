@@ -42,8 +42,8 @@ func (l *LikePostLogic) LikePost(req *types.LikePostReq) (resp *types.CommonResp
 		return nil, err
 	}
 
-	// 通知帖子作者（自己点赞自己不通知）；唯一键去重，重复点赞不刷屏；
-	// 写失败不回滚点赞本体（与计数自增同款契约），记日志即可。
+	// Notifies the post author (self-likes do not notify); unique-key dedup keeps repeat likes from spamming;
+	// write failures do not roll back the like (same contract as the counter increment), log only.
 	if post.AuthorId != userId {
 		notif := &types.Notification{
 			UserId:    post.AuthorId,
@@ -51,15 +51,15 @@ func (l *LikePostLogic) LikePost(req *types.LikePostReq) (resp *types.CommonResp
 			ActorName: username,
 			Type:      "like_post",
 			TargetId:  post.Id,
-			Content:   "点赞了你的帖子《" + truncateRunes(post.Title, 30) + "》",
+			Content:   "点赞了你的帖子《" + truncateRunes(post.Title, 30) + "》", // i18n-keep
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
 		if err := l.svcCtx.NotificationRepo.Create(notif); err != nil {
 			l.Errorf("create like notification for post %d: %v", post.Id, err)
 		} else {
-			// WS 即时送达（fire-and-forget；客户端以重拉未读数为准，
-			// 帧内容仅作展示）。注意唯一键去重仍会走到这里：重复点赞
-			// 多推一帧无害——未读数重拉后不变。
+			// WS real-time delivery (fire-and-forget; clients treat re-fetching the unread count as source of truth,
+			// frame content is display-only). Note unique-key dedup still reaches here: a repeat like
+			// pushes one extra harmless frame — the unread count is unchanged after re-fetch.
 			l.svcCtx.Realtime.Publish("notification", []int64{post.AuthorId}, notif)
 		}
 	}
@@ -67,7 +67,7 @@ func (l *LikePostLogic) LikePost(req *types.LikePostReq) (resp *types.CommonResp
 	return &types.CommonResp{Code: 0, Message: "ok"}, nil
 }
 
-// truncateRunes 按 rune 截断字符串（通知摘要防超长；中文按字符不按字节）。
+// truncateRunes truncates a string by runes (keeps notification summaries bounded; counts characters, not bytes).
 func truncateRunes(s string, n int) string {
 	runes := []rune(s)
 	if len(runes) <= n {

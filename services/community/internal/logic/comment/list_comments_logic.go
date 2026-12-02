@@ -24,8 +24,8 @@ func NewListCommentsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *List
 	}
 }
 
-// ListComments 帖子评论列表（公开，与帖子详情同一匿名语义）：id 升序、
-// offset 分页钳制（offset<0→0、limit<=0→50、limit>200→200，与帖子列表同口径）。
+// ListComments lists a post's comments (public, same anonymous semantics as post detail): ascending id,
+// offset pagination clamps (offset<0->0, limit<=0->50, limit>200->200, same rules as the post list).
 func (l *ListCommentsLogic) ListComments(req *types.ListCommentsReq) (resp *types.CommentsResp, err error) {
 	if req == nil || req.Id <= 0 {
 		return nil, httperr.BadRequest("post id required")

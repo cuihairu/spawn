@@ -1,7 +1,7 @@
 package post
 
-// GP-307 官方公告运营位（F09）：置顶/取消置顶（仅审核管理员）与公告入口
-// 聚合（author_official 帖子，置顶优先）。身份判定用 AdminSet（配置预计算）。
+// GP-307 official announcement slot (F09): pin/unpin (moderation admins only) and the announcements entry
+// aggregation (author_official posts, pinned first). Identity checks use AdminSet (precomputed from config).
 
 import (
 	"context"
@@ -24,7 +24,7 @@ func NewPinPostLogic(ctx context.Context, svcCtx *svc.ServiceContext) *PinPostLo
 	return &PinPostLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// PinPost 置顶/取消置顶（幂等；仅审核管理员）。
+// PinPost pins/unpins a post (idempotent; moderation admins only).
 func (l *PinPostLogic) PinPost(req *types.PinPostReq) error {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -49,8 +49,8 @@ func NewListAnnouncementsLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	return &ListAnnouncementsLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// ListAnnouncements 公告入口：官方帖（置顶优先，id 倒序），公开读。
-// 空结果规整为空切片非 nil。
+// ListAnnouncements is the announcements entry: official posts (pinned first, descending id), public read.
+// Empty results are normalized to an empty slice, not nil.
 func (l *ListAnnouncementsLogic) ListAnnouncements(req *types.AnnouncementsReq) (*types.PostsResp, error) {
 	limit := int64(20)
 	if req != nil && req.Limit > 0 {

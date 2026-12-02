@@ -1,5 +1,5 @@
-// Package message 承载站内私信五个端点的 handler（发送/会话列表/会话消息/
-// 会话已读/未读总数）。
+// Package message hosts the handlers for the five DM endpoints (send/conversation list/thread messages/
+// thread read/unread total).
 package message
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// SendDirectMessageHandler POST /api/v1/messages（登录）
+// SendDirectMessageHandler POST /api/v1/messages (login required)
 func SendDirectMessageHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.SendDirectMessageReq
@@ -30,7 +30,7 @@ func SendDirectMessageHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListDMConversationsHandler GET /api/v1/messages/conversations（登录）
+// ListDMConversationsHandler GET /api/v1/messages/conversations (login required)
 func ListDMConversationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		l := message.NewListDMConversationsLogic(r.Context(), svcCtx)
@@ -43,7 +43,7 @@ func ListDMConversationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// GetDMThreadHandler GET /api/v1/messages/thread/:peer_id（登录）
+// GetDMThreadHandler GET /api/v1/messages/thread/:peer_id (login required)
 func GetDMThreadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DMThreadReq
@@ -62,7 +62,7 @@ func GetDMThreadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// MarkDMThreadReadHandler POST /api/v1/messages/thread/:peer_id/read（登录）
+// MarkDMThreadReadHandler POST /api/v1/messages/thread/:peer_id/read (login required)
 func MarkDMThreadReadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DMThreadReadReq
@@ -81,7 +81,7 @@ func MarkDMThreadReadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// GetDMUnreadCountHandler GET /api/v1/messages/unread-count（登录）
+// GetDMUnreadCountHandler GET /api/v1/messages/unread-count (login required)
 func GetDMUnreadCountHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		l := message.NewGetDMUnreadCountLogic(r.Context(), svcCtx)

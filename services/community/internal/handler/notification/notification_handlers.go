@@ -1,4 +1,4 @@
-// Package notification 承载站内通知四个端点的 handler（列表/未读数/全部已读/单条已读）。
+// Package notification hosts the handlers for the four notification endpoints (list/unread count/read all/read one).
 package notification
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// ListNotificationsHandler GET /api/v1/notifications（登录）
+// ListNotificationsHandler GET /api/v1/notifications (login required)
 func ListNotificationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.ListNotificationsReq
@@ -29,7 +29,7 @@ func ListNotificationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// GetUnreadCountHandler GET /api/v1/notifications/unread-count（登录）
+// GetUnreadCountHandler GET /api/v1/notifications/unread-count (login required)
 func GetUnreadCountHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		l := notification.NewGetUnreadCountLogic(r.Context(), svcCtx)
@@ -42,7 +42,7 @@ func GetUnreadCountHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// MarkAllReadHandler POST /api/v1/notifications/read-all（登录）
+// MarkAllReadHandler POST /api/v1/notifications/read-all (login required)
 func MarkAllReadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		l := notification.NewMarkAllReadLogic(r.Context(), svcCtx)
@@ -55,7 +55,7 @@ func MarkAllReadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// MarkNotificationReadHandler POST /api/v1/notifications/:id/read（登录）
+// MarkNotificationReadHandler POST /api/v1/notifications/:id/read (login required)
 func MarkNotificationReadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.NotificationIdReq

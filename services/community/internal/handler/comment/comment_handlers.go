@@ -1,4 +1,4 @@
-// Package comment 承载帖子评论三个端点的 handler（发评/列表/删评）。
+// Package comment hosts the handlers for the three post-comment endpoints (create/list/delete).
 package comment
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// CreateCommentHandler POST /api/v1/posts/:id/comments（登录）
+// CreateCommentHandler POST /api/v1/posts/:id/comments (login required)
 func CreateCommentHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.CreateCommentReq
@@ -29,7 +29,7 @@ func CreateCommentHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListCommentsHandler GET /api/v1/posts/:id/comments（公开）
+// ListCommentsHandler GET /api/v1/posts/:id/comments (public)
 func ListCommentsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.ListCommentsReq
@@ -48,7 +48,7 @@ func ListCommentsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// DeleteCommentHandler DELETE /api/v1/posts/:id/comments/:cid（登录，仅作者）
+// DeleteCommentHandler DELETE /api/v1/posts/:id/comments/:cid (login required, author only)
 func DeleteCommentHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DeleteCommentReq

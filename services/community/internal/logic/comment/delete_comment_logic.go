@@ -25,10 +25,10 @@ func NewDeleteCommentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Del
 	}
 }
 
-// DeleteComment 删除评论（仅作者本人）：路径为帖子子资源
-// DELETE /api/v1/posts/:id/comments/:cid，cid 必须属于 id 帖子；
-// 与删帖同款 permission denied 语义；comment_count 不回退（与点赞计数
-// 同款单调累加契约，读侧以列表为准）。
+// DeleteComment deletes a comment (author only): the path is a post sub-resource,
+// DELETE /api/v1/posts/:id/comments/:cid, where cid must belong to post id;
+// same permission denied semantics as post deletion; comment_count is not decremented (same monotonic
+// accumulation contract as like counts; reads treat the list as truth).
 func (l *DeleteCommentLogic) DeleteComment(req *types.DeleteCommentReq) (resp *types.CommonResp, err error) {
 	if req == nil || req.CommentId <= 0 {
 		return nil, httperr.BadRequest("comment id required")

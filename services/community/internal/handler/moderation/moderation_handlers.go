@@ -1,4 +1,4 @@
-// Package moderation 承载内容审核三个端点的 handler（举报/队列查看/处置）。
+// Package moderation hosts the handlers for the three moderation endpoints (report/queue view/disposition).
 package moderation
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// ReportPostHandler POST /api/v1/posts/:id/report（登录）
+// ReportPostHandler POST /api/v1/posts/:id/report (login required)
 func ReportPostHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.ReportPostReq
@@ -29,7 +29,7 @@ func ReportPostHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListReportsHandler GET /api/v1/moderation/reports（管理员）
+// ListReportsHandler GET /api/v1/moderation/reports (admins)
 func ListReportsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.ListReportsReq
@@ -48,7 +48,7 @@ func ListReportsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// HandleReportHandler POST /api/v1/moderation/reports/:id/handle（管理员）
+// HandleReportHandler POST /api/v1/moderation/reports/:id/handle (admins)
 func HandleReportHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.HandleReportReq

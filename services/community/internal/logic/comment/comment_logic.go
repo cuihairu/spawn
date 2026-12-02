@@ -29,9 +29,9 @@ func NewCreateCommentLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Cre
 	}
 }
 
-// CreateComment 发表帖子评论（登录）：正文去空白后必填；parent_id 给出时
-// 必须指向同一帖子下的既有评论，被回复者昵称由服务端冗余落库。
-// 计数语义与点赞一致：comment_count 单调累加，无删除回退。
+// CreateComment posts a comment on a post (login required): the trimmed body is required; when parent_id is given it
+// must reference an existing comment under the same post; the reply-to author's name is denormalized server-side.
+// Counting semantics match likes: comment_count only increases, no decrement on delete.
 func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentReq) (resp *types.CommentResp, err error) {
 	if req == nil || req.Id <= 0 {
 		return nil, httperr.BadRequest("post id required")
@@ -86,13 +86,13 @@ func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentReq) (resp *t
 	comment.Id = id
 
 	if _, err := l.svcCtx.PostRepo.IncrementComments(post.Id); err != nil {
-		// 计数自增失败不回滚评论本体（读侧以 comments 表为准可重算），记日志即可。
+		// A failed counter increment does not roll back the comment itself (reads treat the comments table as truth and can recompute); log only.
 		l.Errorf("increment comment count for post %d: %v", post.Id, err)
 	}
 
-	// 通知（写失败不回滚评论本体，记日志即可；唯一键去重防刷屏）：
-	// 评论通知帖子作者；回复另通知被回复者——被回复者即帖子作者时只发
-	// comment_post 一条，避免双响。
+	// Notifications (write failures do not roll back the comment, log only; unique-key dedup prevents spam):
+	// a comment notifies the post author; a reply additionally notifies the reply-to author — when that is the post author only
+	// one comment_post notification is sent, to avoid double-pinging.
 	if post.AuthorId != userId {
 		notif := &types.Notification{
 			UserId:    post.AuthorId,
@@ -100,13 +100,13 @@ func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentReq) (resp *t
 			ActorName: username,
 			Type:      "comment_post",
 			TargetId:  post.Id,
-			Content:   "评论了《" + truncateRunes(post.Title, 30) + "》：" + truncateRunes(content, 40),
+			Content:   "评论了《" + truncateRunes(post.Title, 30) + "》：" + truncateRunes(content, 40), // i18n-keep
 			CreatedAt: now,
 		}
 		if err := l.svcCtx.NotificationRepo.Create(notif); err != nil {
 			l.Errorf("create comment notification for post %d: %v", post.Id, err)
 		} else {
-			// WS 即时送达（fire-and-forget；客户端以重拉未读数为准）。
+			// WS real-time delivery (fire-and-forget; clients treat re-fetching the unread count as source of truth).
 			l.svcCtx.Realtime.Publish("notification", []int64{post.AuthorId}, notif)
 		}
 	}
@@ -117,7 +117,7 @@ func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentReq) (resp *t
 			ActorName: username,
 			Type:      "reply_comment",
 			TargetId:  parent.Id,
-			Content:   "回复了你的评论：" + truncateRunes(content, 50),
+			Content:   "回复了你的评论：" + truncateRunes(content, 50), // i18n-keep
 			CreatedAt: now,
 		}
 		if err := l.svcCtx.NotificationRepo.Create(notif); err != nil {
@@ -130,7 +130,7 @@ func (l *CreateCommentLogic) CreateComment(req *types.CreateCommentReq) (resp *t
 	return &types.CommentResp{Comment: comment}, nil
 }
 
-// truncateRunes 按 rune 截断字符串（通知摘要防超长；中文按字符不按字节）。
+// truncateRunes truncates a string by runes (keeps notification summaries bounded; counts characters, not bytes).
 func truncateRunes(s string, n int) string {
 	runes := []rune(s)
 	if len(runes) <= n {

@@ -27,7 +27,7 @@ func NewMarkAllReadLogic(ctx context.Context, svcCtx *svc.ServiceContext) *MarkA
 	}
 }
 
-// MarkAllRead 当前用户全部未读通知置为已读（幂等，无未读时同样返回 ok）。
+// MarkAllRead marks all of the current user's unread notifications read (idempotent; returns ok even with no unread).
 func (l *MarkAllReadLogic) MarkAllRead() (resp *types.CommonResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -38,8 +38,8 @@ func (l *MarkAllReadLogic) MarkAllRead() (resp *types.CommonResp, err error) {
 		return nil, err
 	}
 
-	// 已读回执广播：本人全部在线连接（其他端）收到即重拉未读数，徽标
-	// 多端即时归零；帧只是信号，数值以服务端为准（重播幂等无害）。
+	// Read receipt broadcast: every online connection of the user (other devices) re-fetches the unread count on receipt, so badges
+	// zero out across devices instantly; the frame is just a signal, the server holds the numbers (idempotent replays are harmless).
 	l.svcCtx.Realtime.Publish("notification.read", []int64{userId}, map[string]any{"unread_count": 0})
 
 	return &types.CommonResp{Code: 0, Message: "ok"}, nil

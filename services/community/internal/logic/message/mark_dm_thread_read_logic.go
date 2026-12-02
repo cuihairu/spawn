@@ -28,8 +28,8 @@ func NewMarkDMThreadReadLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 	}
 }
 
-// MarkDMThreadRead 将会话置已读（幂等）；成功后向本人全部连接广播
-// `message.read` 回执（带剩余未读数），多端徽标即时同步。
+// MarkDMThreadRead marks a thread read (idempotent); on success it broadcasts a
+// `message.read` receipt (with the remaining unread count) to all of the user's connections, syncing badges across devices instantly.
 func (l *MarkDMThreadReadLogic) MarkDMThreadRead(req *types.DMThreadReadReq) (resp *types.UnreadCountResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -43,7 +43,7 @@ func (l *MarkDMThreadReadLogic) MarkDMThreadRead(req *types.DMThreadReadReq) (re
 		return nil, err
 	}
 
-	// 未读统计失败必须显式报错：静默回落 0 会让多端徽标被清零。
+	// Unread-count failure must surface as an error: silently falling back to 0 would zero out badges on other devices.
 	remaining, err := l.svcCtx.MessageRepo.CountUnread(userId)
 	if err != nil {
 		l.Errorf("count unread after mark dm read: %v", err)

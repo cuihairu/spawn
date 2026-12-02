@@ -12,7 +12,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// SearchPostsHandler 公开端点（无认证）：帖子关键词搜索。
+// SearchPostsHandler is a public endpoint (no auth): keyword search over posts.
 func SearchPostsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.SearchPostsReq

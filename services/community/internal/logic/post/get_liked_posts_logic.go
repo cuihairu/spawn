@@ -27,8 +27,8 @@ func NewGetLikedPostsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Get
 	}
 }
 
-// GetLikedPosts 我的点赞：点赞过的帖子按点赞时间倒序分页。
-// 无点赞 → 空列表 + total 0（空态由客户端呈现）。
+// GetLikedPosts lists my likes: liked posts ordered by like time descending with pagination.
+// No likes -> empty list + total 0 (the client renders the empty state).
 func (l *GetLikedPostsLogic) GetLikedPosts(req *types.GetLikedPostsReq) (resp *types.PostsResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

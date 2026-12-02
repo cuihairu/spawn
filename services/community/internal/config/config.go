@@ -8,8 +8,8 @@ import "github.com/zeromicro/go-zero/rest"
 type Config struct {
 	rest.RestConf
 
-	// MySQL community 服务数据库。DSN 含 file: 或 .db 时走 SQLite（开发/测试），
-	// 否则按 MySQL 连接（生产）；默认本地 SQLite 文件，零配置可跑。
+	// MySQL database for the community service. A DSN containing file: or .db selects SQLite (dev/test),
+	// otherwise MySQL (production); defaults to a local SQLite file so it runs with zero config.
 	MySQL struct {
 		DataSource string `json:",env=DATASOURCE,default=file:data/community.db"`
 	}
@@ -18,22 +18,22 @@ type Config struct {
 		JWTSecret string `json:",env=JWT_SECRET"`
 	}
 
-	// 内容审核：BlockedWords 空则用内置默认敏感词表（阻塞式，命中即拒绝）；
-	// AdminUserIds 为审核管理员允许名单（可查看举报队列并处置）。
+	// Moderation: an empty BlockedWords falls back to the built-in default blocklist (blocking; a hit rejects the content);
+	// AdminUserIds is the moderation-admin allowlist (may view the report queue and act on reports).
 	Moderation struct {
 		BlockedWords []string `json:",optional"`
 		AdminUserIds []int64  `json:",optional"`
 	}
 
-	// 实时通道（realtime-hub /internal/publish）：Url 空则不经 WS 推送，
-	// 服务未部署时零影响；生产用环境变量覆盖。
+	// Realtime channel (realtime-hub /internal/publish): an empty Url disables WS push,
+	// zero impact when the hub is not deployed; override via env vars in production.
 	Realtime struct {
 		Url           string `json:",env=REALTIME_HUB_URL,optional"`
 		InternalToken string `json:",env=REALTIME_INTERNAL_TOKEN,optional"`
 	}
 
-	// 内部通知端点（GP-306 业务触发）：token 空 = /internal/* 恒 403
-	//（默认拒绝，与 realtime-hub 同款 fail-closed）。
+	// Internal notification endpoint (GP-306 business triggers): empty token = /internal/* always 403
+	// (deny by default, same fail-closed model as realtime-hub).
 	Internal struct {
 		Token string `json:",env=INTERNAL_TOKEN,optional"`
 	}

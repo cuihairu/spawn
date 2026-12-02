@@ -1,6 +1,6 @@
 // Code scaffolded by goctl. Safe to edit.
-// DESIGN-001 设计拆解域 handlers：公开读走 httpx.Parse；写端点鉴权在
-// Auth 中间件 + logic 层（作者/管理员判定）。
+// DESIGN-001 design-breakdown domain handlers: public reads go through httpx.Parse; write-endpoint auth lives in
+// the Auth middleware + logic layer (author/admin checks).
 
 package design
 
@@ -13,7 +13,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// ListCategoriesHandler 品类入口（公开读）。
+// ListCategoriesHandler is the category entry point (public read).
 func ListCategoriesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		l := design.NewDesignLogic(r.Context(), svcCtx)
@@ -25,7 +25,7 @@ func ListCategoriesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListBreakdownsHandler 拆解列表（公开读，品类/精选筛选 + 分页）。
+// ListBreakdownsHandler lists breakdowns (public read; category/featured filter + pagination).
 func ListBreakdownsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignListReq
@@ -42,7 +42,7 @@ func ListBreakdownsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// GetBreakdownHandler 拆解详情（公开读，全文）。
+// GetBreakdownHandler returns breakdown detail (public read, full text).
 func GetBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignPathReq
@@ -59,7 +59,7 @@ func GetBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// CreateBreakdownHandler 发布拆解（登录即可）。
+// CreateBreakdownHandler publishes a breakdown (login required).
 func CreateBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignCreateReq
@@ -76,7 +76,7 @@ func CreateBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// UpdateBreakdownHandler 编辑拆解（仅作者）。
+// UpdateBreakdownHandler edits a breakdown (author only).
 func UpdateBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignUpdateReq
@@ -93,7 +93,7 @@ func UpdateBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// FeatureBreakdownHandler 精选运营位（仅审核管理员）。
+// FeatureBreakdownHandler is the featured/curated slot (moderation admins only).
 func FeatureBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignFeatureReq
@@ -110,7 +110,7 @@ func FeatureBreakdownHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListDesignCommentsHandler 讨论区评论列表（公开读）。
+// ListDesignCommentsHandler lists discussion comments (public read).
 func ListDesignCommentsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignCommentsReq
@@ -127,7 +127,7 @@ func ListDesignCommentsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// CreateDesignCommentHandler 讨论区发言（登录）。
+// CreateDesignCommentHandler posts to the discussion (login required).
 func CreateDesignCommentHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignCommentCreateReq
@@ -144,7 +144,7 @@ func CreateDesignCommentHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// DeleteDesignCommentHandler 删除自己的评论。
+// DeleteDesignCommentHandler deletes one's own comment.
 func DeleteDesignCommentHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DesignCommentDeleteReq

@@ -263,7 +263,7 @@ func TestNewServiceContext_RO_CommentsTablePanic(t *testing.T) {
 	precreateDB(t, path, true, true, true, true, true)
 	precreateTailTables(t, path, true, false, false, false)
 
-	wantPanic(t, "创建评论表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "create comment table failed", func() { roNewServiceContext(t, path) })
 }
 
 func TestNewServiceContext_RO_NotificationsTablePanic(t *testing.T) {

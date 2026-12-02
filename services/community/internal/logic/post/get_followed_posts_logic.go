@@ -27,8 +27,8 @@ func NewGetFollowedPostsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 	}
 }
 
-// GetFollowedPosts 关注流：关注话题 ∪ 关注作者的帖子，时间倒序分页。
-// 无任何关注 → 空列表 + total 0（空态由客户端呈现）。
+// GetFollowedPosts is the followed feed: posts from followed topics ∪ followed authors, newest-first pagination.
+// No follows -> empty list + total 0 (the client renders the empty state).
 func (l *GetFollowedPostsLogic) GetFollowedPosts(req *types.GetFollowedPostsReq) (resp *types.PostsResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

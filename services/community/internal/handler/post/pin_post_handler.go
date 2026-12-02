@@ -12,7 +12,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// PinPostHandler GP-307 置顶/取消置顶（仅审核管理员）。
+// PinPostHandler implements GP-307 pin/unpin (moderation admins only).
 func PinPostHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.PinPostReq
@@ -30,7 +30,7 @@ func PinPostHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListAnnouncementsHandler GP-307 公告入口：官方帖聚合（置顶优先），公开读。
+// ListAnnouncementsHandler is the GP-307 announcements entry: aggregated official posts (pinned first), public read.
 func ListAnnouncementsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnnouncementsReq

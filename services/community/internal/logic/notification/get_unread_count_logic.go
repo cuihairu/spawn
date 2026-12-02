@@ -27,7 +27,7 @@ func NewGetUnreadCountLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Ge
 	}
 }
 
-// GetUnreadCount 当前用户未读通知数（web 导航铃铛徽标轮询用）。
+// GetUnreadCount returns the current user's unread notification count (polled by the web nav bell badge).
 func (l *GetUnreadCountLogic) GetUnreadCount() (resp *types.UnreadCountResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

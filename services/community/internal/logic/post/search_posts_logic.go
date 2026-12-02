@@ -26,8 +26,8 @@ func NewSearchPostsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Searc
 	}
 }
 
-// SearchPosts 公开端点：帖子关键词搜索。q 由仓储归一（空白归一为空结果集），
-// 这里只做分页钳制（与 GetPosts 同款护栏）。
+// SearchPosts is a public endpoint: keyword search over posts. q is normalized by the repository (blank normalizes to an empty result set),
+// this layer only clamps pagination (same guardrails as GetPosts).
 func (l *SearchPostsLogic) SearchPosts(req *types.SearchPostsReq) (resp *types.PostsResp, err error) {
 	limit := req.Limit
 	if limit <= 0 {

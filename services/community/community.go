@@ -27,8 +27,8 @@ func main() {
 	}
 }
 
-// run 装配并启动服务；配置加载失败以错误返回（替代原先的 MustLoad panic），
-// 使 main 能以非零退出码结束。服务器启动后阻塞直至进程退出。
+// run wires up and starts the service; a config load failure returns as an error
+// (replacing the old MustLoad panic) so main can exit non-zero. Blocks after startup until the process exits.
 func run() error {
 	flag.Parse()
 

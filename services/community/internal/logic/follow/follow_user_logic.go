@@ -41,7 +41,7 @@ func (l *FollowUserLogic) FollowUser(req *types.FollowUserReq) (resp *types.Comm
 		return nil, httperr.BadRequest("cannot follow yourself")
 	}
 
-	// 重复关注幂等返回 false：仅首次关注产生通知；写失败不回滚关注本体，记日志即可。
+	// Re-following is idempotent and returns false: only the first follow notifies; write failures do not roll back the follow, log only.
 	if followed := l.svcCtx.FollowRepo.FollowUser(userId, req.UserId); !followed {
 		l.Infof("follow user %d by %d: already following, skip notification", req.UserId, userId)
 	} else {
@@ -51,13 +51,13 @@ func (l *FollowUserLogic) FollowUser(req *types.FollowUserReq) (resp *types.Comm
 			ActorName: username,
 			Type:      "follow_user",
 			TargetId:  req.UserId,
-			Content:   "关注了你",
+			Content:   "关注了你", // i18n-keep
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		}
 		if notifyErr := l.svcCtx.NotificationRepo.Create(notif); notifyErr != nil {
 			l.Errorf("create follow notification for user %d: %v", req.UserId, notifyErr)
 		} else {
-			// WS 即时送达（fire-and-forget；客户端以重拉未读数为准）。
+			// WS real-time delivery (fire-and-forget; clients treat re-fetching the unread count as source of truth).
 			l.svcCtx.Realtime.Publish("notification", []int64{req.UserId}, notif)
 		}
 	}

@@ -17,7 +17,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// dmMaxContent 私信正文上限（与表列 VARCHAR(2000) 对齐，按 rune 计）。
+// dmMaxContent caps DM body length (aligned with the VARCHAR(2000) column, counted in runes).
 const dmMaxContent = 2000
 
 type SendDirectMessageLogic struct {
@@ -34,9 +34,9 @@ func NewSendDirectMessageLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
-// SendDirectMessage 发私信：落库成功后向收件人推 `message` 实时帧
-// （在线即时送达，离线由 hub 推送桥接缝兜底）。收件人存在性不校验
-// （与关注同款语义，本地部署无用户表反查）；自我发送与空/超长正文 400。
+// SendDirectMessage sends a DM: after persistence it pushes a `message` realtime frame to the recipient
+// (instant delivery when online; offline delivery relies on the hub push bridge). Recipient existence is not verified
+// (same semantics as follows; local deployments have no user table to look up); self-send and empty/overlong bodies return 400.
 func (l *SendDirectMessageLogic) SendDirectMessage(req *types.SendDirectMessageReq) (resp *types.SendMessageResp, err error) {
 	userId, username, err := common.UserFromContext(l.ctx)
 	if err != nil {

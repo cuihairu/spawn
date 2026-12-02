@@ -13,10 +13,15 @@
 | `services/content-service/model/commentmodel.go` | 366–367, 377–378, 388–389 | seed comment author/content (3 comments) | user-visible seed content data |
 | `services/content-service/internal/logic/createguidelogic.go` | 39 | `"未知用户"` | user-visible display-name fallback |
 | `services/content-service/internal/logic/createcommentlogic.go` | 64 | `"未知用户"` | user-visible display-name fallback |
+| `services/community/internal/logic/comment/comment_logic.go` | 103, 120 | notification content (`评论了《…》：…`, `回复了你的评论：…`) | user-visible notification content |
+| `services/community/internal/logic/follow/follow_user_logic.go` | 54 | notification content (`关注了你`) | user-visible notification content |
+| `services/community/internal/logic/post/like_post_logic.go` | 54 | notification content (`点赞了你的帖子《…》`) | user-visible notification content |
+| `services/community/internal/model/designmodel.go` | 16 | `DesignCategories` values `卡牌`/`放置` | stored category values / client filter keys |
 
 ## 批次记录
 
 | 批次 | 范围 | 文件数 | commit | 状态 |
 | --- | --- | --- | --- | --- |
 | 1 | `services/content-service/` (production .go files) | 29 | 84d7182 | CJK zero (exempt lines registered above); tests green; CI 46256626678 success |
-| 2 | *TBD* | ≤40 | — | — |
+| 2 | `services/community/` (production .go files, first 40 of 53) | 40 | — | CJK zero in edited files (5 exempt lines registered above); gofmt/vet clean; full-module `-race` green |
+| 3 | *TBD* | 13 (rest of `services/community/`) | — | — |

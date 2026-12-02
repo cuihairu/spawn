@@ -38,7 +38,7 @@ func (l *UpdatePostLogic) UpdatePost(req *types.UpdatePostReq) (resp *types.Post
 	if req == nil || req.Id <= 0 {
 		return nil, httperr.BadRequest("id required")
 	}
-	// 仅扫描本次提供的字段（未提供的字段保持原值，不参与过滤）。
+	// Only scans fields provided this time (fields not provided keep their original value and are not filtered).
 	if hit, ok := moderation.FirstHit(l.svcCtx.BlockedWords, req.Title+" "+req.Content); ok {
 		return nil, httperr.BadRequest(fmt.Sprintf("content contains blocked word: %q", hit))
 	}

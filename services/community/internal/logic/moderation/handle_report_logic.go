@@ -29,14 +29,14 @@ func NewHandleReportLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Hand
 	}
 }
 
-// HandleReport 处置举报（仅管理员，仅 pending 可处置）：
-//   - dismiss 驳回：只改状态，内容保留；
-//   - resolve 处置：先删内容（post 软删 / comment 物理删除）再置 resolved，
-//     删内容失败不落 resolved 状态。
+// HandleReport disposes of a report (admins only; only pending reports can be handled):
+//   - dismiss: only flips status, content is kept;
+//   - resolve: removes content first (post soft-deleted / comment hard-deleted) then sets resolved;
+//     if content removal fails, resolved is not recorded.
 //
-// 状态流转走条件更新（UPDATE ... WHERE status='pending'）原子占位：
-// 并发处置同一举报时只有一个管理员成功，后来者得到 409，
-// 不会出现状态被覆盖或重复计数。
+// Status transitions use conditional updates (UPDATE ... WHERE status='pending') for atomic claiming:
+// when several admins handle the same report concurrently exactly one succeeds and the rest get 409;
+// status is never overwritten and never double-counted.
 func (l *HandleReportLogic) HandleReport(req *types.HandleReportReq) (resp *types.CommonResp, err error) {
 	if req == nil || req.Id <= 0 {
 		return nil, httperr.BadRequest("id required")
@@ -84,13 +84,13 @@ func (l *HandleReportLogic) HandleReport(req *types.HandleReportReq) (resp *type
 	return &types.CommonResp{Code: 0, Message: "report handled"}, nil
 }
 
-// alreadyHandledConflict 举报已被处置（或并发处置竞争失败）→ 409。
+// alreadyHandledConflict marks a report already handled (or lost in a concurrent race) -> 409.
 func alreadyHandledConflict() error {
 	return httperr.New(http.StatusConflict, http.StatusConflict, "report already handled")
 }
 
-// removeContent 按举报目标类型移除内容：post 软删（status='deleted'），
-// comment 物理删除。其余类型当前不支持（举报入口只开放这两类）。
+// removeContent removes content by report target type: posts are soft-deleted (status='deleted'),
+// comments are hard-deleted. Other types are unsupported today (only these two can be reported).
 func (l *HandleReportLogic) removeContent(targetType string, targetId int64) error {
 	switch targetType {
 	case "post":

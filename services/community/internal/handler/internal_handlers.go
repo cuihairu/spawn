@@ -1,11 +1,11 @@
 package handler
 
-// GP-306 内部通知端点（S2S，不进网关）：业务侧（game-catalog 开服/版本、
-// promotions 活动）扇出站内通知并经 realtime-hub 远程推送。复用既有通知
-// 体系（notifications 表 + Realtime 发布口），不建新存储。
+// GP-306 internal notification endpoints (S2S, not exposed via the gateway): business sides (game-catalog server launches/versions,
+// promotions campaigns) fan out in-app notifications and push them remotely via realtime-hub. Reuses the existing
+// notification system (notifications table + Realtime publish port); no new storage.
 //
-// 安全边界：X-Internal-Token 校验先于 body 解析；令牌未配置恒 403
-//（默认拒绝，与 realtime-hub /internal/* 同款 fail-closed）。
+// Security boundary: X-Internal-Token is validated before body parsing; an unconfigured token always yields 403
+// (deny by default, same fail-closed model as realtime-hub /internal/*).
 
 import (
 	"encoding/json"
@@ -30,9 +30,9 @@ type internalNotificationResp struct {
 	Created int `json:"created"`
 }
 
-// InternalNotificationsHandler POST /internal/notifications：按 user_ids 扇出
-// 站内通知（逐条落库，单条失败不阻断其余），成功后经 realtime-hub 远程推送
-// 一帧（fire-and-forget，客户端以重拉未读数为准）。
+// InternalNotificationsHandler POST /internal/notifications: fans out
+// in-app notifications per user_ids (persisted one by one; a single failure does not block the rest), then remotely pushes one
+// frame via realtime-hub (fire-and-forget; clients treat re-fetching the unread count as source of truth).
 func InternalNotificationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svcCtx.Config.Internal.Token == "" || r.Header.Get("X-Internal-Token") != svcCtx.Config.Internal.Token {
@@ -66,14 +66,14 @@ func InternalNotificationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 				CreatedAt: now,
 			}
 			if err := svcCtx.NotificationRepo.Create(notif); err != nil {
-				// 单条失败仅计数跳过（后续触发重放可补；不阻断扇出）
+				// a single failure only counts as skipped (a later trigger replay can backfill; fan-out is not blocked)
 				continue
 			}
 			created++
 			notified = append(notified, uid)
 		}
 		if created > 0 {
-			// 远程推送一帧（GP-306 验收口径：只推实际落库的用户；失败仅日志）
+			// push one frame remotely (GP-306 acceptance: only push to users actually persisted; failures are logged only)
 			svcCtx.Realtime.Publish("notification", notified, map[string]any{
 				"type": req.Type, "target_id": req.TargetId, "content": req.Content,
 			})

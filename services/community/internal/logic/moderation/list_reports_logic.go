@@ -28,8 +28,8 @@ func NewListReportsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListR
 	}
 }
 
-// ListReports 审核举报队列（仅管理员）：status 可选过滤（空 = 全部），
-// id 倒序分页，空结果规整为空切片非 nil。分页钳制与 GetPosts 同款。
+// ListReports returns the moderation report queue (admins only): optional status filter (empty = all),
+// descending-id pagination, empty results normalized to an empty slice not nil. Pagination clamps match GetPosts.
 func (l *ListReportsLogic) ListReports(req *types.ListReportsReq) (resp *types.ReportsResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

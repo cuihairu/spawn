@@ -28,7 +28,7 @@ func NewGetDMThreadLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetDM
 	}
 }
 
-// GetDMThread 与某 peer 的往来消息（id 倒序 + total；分页钳制同帖子列表）。
+// GetDMThread returns the message thread with a peer (descending id + total; pagination clamps match the post list).
 func (l *GetDMThreadLogic) GetDMThread(req *types.DMThreadReq) (resp *types.DMThreadResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

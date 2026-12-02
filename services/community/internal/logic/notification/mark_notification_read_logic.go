@@ -27,8 +27,8 @@ func NewMarkNotificationReadLogic(ctx context.Context, svcCtx *svc.ServiceContex
 	}
 }
 
-// MarkNotificationRead 单条通知置已读（幂等；非本人/不存在 → 404 信封）。
-// 成功后广播 notification.read 回执（带剩余未读数），其余端徽标即时同步。
+// MarkNotificationRead marks one notification read (idempotent; not owner/not found -> 404 envelope).
+// On success it broadcasts a notification.read receipt (with the remaining unread count), syncing badges on other devices instantly.
 func (l *MarkNotificationReadLogic) MarkNotificationRead(req *types.NotificationIdReq) (resp *types.CommonResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

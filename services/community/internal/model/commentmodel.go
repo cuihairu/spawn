@@ -7,9 +7,9 @@ import (
 	"github.com/tappi/tappi/services/community/internal/types"
 )
 
-// CommentStore 帖子评论仓储接口（与 PostStore/TopicStore 同款双驱动）。
-// 社区评论是单层结构：reply_to_author_name 冗余记录被回复者昵称用于展示，
-// parent_id 保留给后续嵌套回复扩展（当前写入恒为 0）。
+// CommentStore is the post-comment repository interface (same dual-driver as PostStore/TopicStore).
+// Community comments are single-level: reply_to_author_name denormalizes the reply-to author's display name,
+// parent_id is reserved for future nested replies (always written as 0 today).
 type CommentStore interface {
 	CreateCommentsTable() error
 	Create(comment *types.Comment) (int64, error)
@@ -58,7 +58,7 @@ func (m *CommentModel) CreateCommentsTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建评论表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("create comment table failed (tried SQLite and MySQL layouts): %w", err)
 		}
 	}
 	return nil
@@ -72,7 +72,7 @@ func (m *CommentModel) Create(comment *types.Comment) (int64, error) {
 		comment.ParentId, comment.ReplyToAuthorName, comment.CreatedAt, comment.UpdatedAt,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("写入评论失败: %w", err)
+		return 0, fmt.Errorf("write comment failed: %w", err)
 	}
 	return res.LastInsertId()
 }
@@ -83,7 +83,7 @@ func (m *CommentModel) ListByPost(postId int64, limit, offset int64) ([]*types.C
 		postId, limit, offset,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("查询评论失败: %w", err)
+		return nil, fmt.Errorf("query comments failed: %w", err)
 	}
 	defer rows.Close()
 	return scanComments(rows)
@@ -92,7 +92,7 @@ func (m *CommentModel) ListByPost(postId int64, limit, offset int64) ([]*types.C
 func (m *CommentModel) CountByPost(postId int64) (int64, error) {
 	var count int64
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM comments WHERE post_id = ?`, postId).Scan(&count); err != nil {
-		return 0, fmt.Errorf("统计评论数失败: %w", err)
+		return 0, fmt.Errorf("count comments failed: %w", err)
 	}
 	return count, nil
 }
@@ -108,7 +108,7 @@ func (m *CommentModel) GetByID(id int64) (*types.Comment, error) {
 		return nil, ErrCommentNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询评论失败: %w", err)
+		return nil, fmt.Errorf("query comments failed: %w", err)
 	}
 	return comment, nil
 }
@@ -116,7 +116,7 @@ func (m *CommentModel) GetByID(id int64) (*types.Comment, error) {
 func (m *CommentModel) Delete(id int64) error {
 	res, err := m.db.Exec(`DELETE FROM comments WHERE id = ?`, id)
 	if err != nil {
-		return fmt.Errorf("删除评论失败: %w", err)
+		return fmt.Errorf("delete comment failed: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrCommentNotFound
@@ -132,12 +132,12 @@ func scanComments(rows *sql.Rows) ([]*types.Comment, error) {
 			&comment.Id, &comment.PostId, &comment.AuthorId, &comment.AuthorName, &comment.Content,
 			&comment.ParentId, &comment.ReplyToAuthorName, &comment.CreatedAt, &comment.UpdatedAt,
 		); err != nil {
-			return nil, fmt.Errorf("读取评论失败: %w", err)
+			return nil, fmt.Errorf("read comments failed: %w", err)
 		}
 		list = append(list, comment)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历评论失败: %w", err)
+		return nil, fmt.Errorf("iterate comments failed: %w", err)
 	}
 	return list, nil
 }

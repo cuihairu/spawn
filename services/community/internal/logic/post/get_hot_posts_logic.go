@@ -20,9 +20,9 @@ type GetHotPostsLogic struct {
 	authHeader string
 }
 
-// NewGetHotPostsLogic 热榜是公开端点，但登录用户的令牌可带来个性化提权
-// （关注话题/作者 ×1.5）：authHeader 传原始 Authorization 头，缺失或无效
-// 一律按匿名热榜处理，不报错。
+// NewGetHotPostsLogic: the hot list is a public endpoint, but a logged-in user's token can boost personalization
+// (followed topics/authors x1.5): authHeader carries the raw Authorization header; missing or invalid tokens
+// always fall back to the anonymous hot list without error.
 func NewGetHotPostsLogic(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) *GetHotPostsLogic {
 	return &GetHotPostsLogic{
 		Logger:     logx.WithContext(ctx),
@@ -41,7 +41,7 @@ func (l *GetHotPostsLogic) GetHotPosts(req *types.GetPostsReq) (resp *types.Post
 		limit = 100
 	}
 
-	// 可选身份：令牌有效且能取到关注集合 → 个性化热榜；否则匿名热榜。
+	// Optional identity: valid token with a resolvable follow set -> personalized hot list; otherwise anonymous.
 	if posts, personalized := l.hotForCaller(limit); personalized {
 		return &types.PostsResp{Posts: posts, Total: int64(len(posts))}, nil
 	}
@@ -49,8 +49,8 @@ func (l *GetHotPostsLogic) GetHotPosts(req *types.GetPostsReq) (resp *types.Post
 	return &types.PostsResp{Posts: posts, Total: int64(len(posts))}, nil
 }
 
-// hotForCaller 解析可选令牌并取关注集合；未登录/令牌无效/无关注均回落
-// 匿名热榜（personalized=false，省两次关注表查询）。
+// hotForCaller resolves the optional token and fetches the follow set; anonymous/invalid token/no follows all fall back
+// to the anonymous hot list (personalized=false, saving two follow-table queries).
 func (l *GetHotPostsLogic) hotForCaller(limit int64) ([]types.Post, bool) {
 	token := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l.authHeader), "Bearer"))
 	if token == "" || l.svcCtx.Jwt == nil {

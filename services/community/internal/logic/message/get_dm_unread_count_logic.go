@@ -27,7 +27,7 @@ func NewGetDMUnreadCountLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 	}
 }
 
-// GetDMUnreadCount 当前用户未读私信总数（web 导航信封徽标用）。
+// GetDMUnreadCount returns the current user's total unread DMs (used by the web nav envelope badge).
 func (l *GetDMUnreadCountLogic) GetDMUnreadCount() (resp *types.UnreadCountResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

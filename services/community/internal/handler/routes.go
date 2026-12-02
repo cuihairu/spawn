@@ -131,7 +131,7 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Path:    "/posts/search",
 				Handler: post.SearchPostsHandler(serverCtx),
 			},
-			// GP-307 公告入口：官方帖聚合（置顶优先），公开读
+			// GP-307 announcements entry: aggregated official posts (pinned first), public read
 			{
 				Method:  http.MethodGet,
 				Path:    "/announcements",
@@ -141,7 +141,7 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		rest.WithPrefix("/api/v1"),
 	)
 
-	// GP-307 置顶运营位：仅审核管理员（POST body pinned=true/false）
+	// GP-307 pin slot: moderation admins only (POST body pinned=true/false)
 	server.AddRoutes(
 		rest.WithMiddlewares(
 			[]rest.Middleware{serverCtx.Auth},
@@ -279,7 +279,7 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		rest.WithPrefix("/api/v1"),
 	)
 
-	// DESIGN-001 设计拆解域：公开读（品类/列表/详情/评论列表）。
+	// DESIGN-001 design-breakdown domain: public reads (categories/list/detail/comment list).
 	server.AddRoutes(
 		[]rest.Route{
 			{
@@ -306,8 +306,8 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		rest.WithPrefix("/api/v1"),
 	)
 
-	// DESIGN-001 设计拆解域：登录写（发布/编辑/精选/评论/删评论），
-	// 作者与审核管理员判定在 logic 层。
+	// DESIGN-001 design-breakdown domain: authenticated writes (publish/edit/feature/comment/delete comment),
+	// author and moderation-admin checks live in the logic layer.
 	server.AddRoutes(
 		rest.WithMiddlewares(
 			[]rest.Middleware{serverCtx.Auth},
@@ -342,8 +342,8 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		rest.WithPrefix("/api/v1"),
 	)
 
-	// GP-306 内部通知端点（S2S 专用不进网关）：X-Internal-Token 校验在
-	// handler 内先于 body 解析；令牌未配置恒 403。
+	// GP-306 internal notification endpoints (S2S only, not via gateway): X-Internal-Token is validated
+	// in the handler before body parsing; an unconfigured token always yields 403.
 	server.AddRoutes([]rest.Route{
 		{
 			Method:  http.MethodPost,

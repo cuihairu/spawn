@@ -27,8 +27,8 @@ func NewListNotificationsLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
-// ListNotifications 我的站内通知（登录，收件人恒为当前用户）：id 倒序分页，
-// 空结果规整为空切片非 nil。分页钳制与 GetPosts 同款。
+// ListNotifications lists my in-app notifications (login required; recipient is always the caller): descending-id pagination,
+// empty results normalized to an empty slice not nil. Pagination clamps match GetPosts.
 func (l *ListNotificationsLogic) ListNotifications(req *types.ListNotificationsReq) (resp *types.NotificationsResp, err error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
