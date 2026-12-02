@@ -23,5 +23,5 @@
 | 批次 | 范围 | 文件数 | commit | 状态 |
 | --- | --- | --- | --- | --- |
 | 1 | `services/content-service/` (production .go files) | 29 | 84d7182 | CJK zero (exempt lines registered above); tests green; CI 46256626678 success |
-| 2 | `services/community/` (production .go files, first 40 of 53) | 40 | — | CJK zero in edited files (5 exempt lines registered above); gofmt/vet clean; full-module `-race` green |
+| 2 | `services/community/` (production .go files, first 40 of 53) | 40 | 6623774 | CJK zero in edited files (5 exempt lines registered above); gofmt/vet clean; full-module `-race` green; CI 46985989861 success |
 | 3 | *TBD* | 13 (rest of `services/community/`) | — | — |

@@ -259,6 +259,6 @@ HEAD：`bc9866d596d7c2e16fe65b08dda2a4af0a6e7596`。完整清单见 `docs/archit
 
 - [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-001（84d7182；批次 1：services/content-service 29 个生产 .go 文件全译注释/log/error 串（11 测试文件断言同步），18 行 seed 内容/显示名回退走 `// i18n-keep` 并登记 docs/i18n-drain.md；本目录生产面 CJK 归零，gofmt/vet/全模块 -race 绿，CI run 46256626678 success）
 
-- [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-002（批次 2：services/community 生产 .go 文件按路径序前 40 个全译注释/log/error 串（1 测试文件断言同步：svc/service_context_test.go 建表 panic 断言），5 行通知内容/品类枚举值走 `// i18n-keep` 并登记 docs/i18n-drain.md；gofmt/vet 干净、全模块 -race 绿；余 13 个生产文件留给批次 3）
+- [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-002（批次 2：services/community 生产 .go 文件按路径序前 40 个全译注释/log/error 串（1 测试文件断言同步：svc/service_context_test.go 建表 panic 断言），5 行通知内容/品类枚举值走 `// i18n-keep` 并登记 docs/i18n-drain.md；gofmt/vet 干净、全模块 -race 绿，CI run 46985989861 success；余 13 个未译生产文件（另有 4 个已译文件仅余已登记 i18n-keep 行）留给批次 3）
 
 - [ ] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-003
