@@ -24,8 +24,8 @@ func TestAdminModel_CreateTablesBothDialectsFail(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 	if err := m.CreateAdminTables(); err == nil ||
-		!strings.Contains(err.Error(), "尝试了 SQLite 和 MySQL 格式") {
-		t.Fatalf("CreateAdminTables on closed db = %v, want 尝试了 SQLite 和 MySQL 格式", err)
+		!strings.Contains(err.Error(), "(tried both SQLite and MySQL forms)") {
+		t.Fatalf("CreateAdminTables on closed db = %v, want (tried both SQLite and MySQL forms)", err)
 	}
 }
 
@@ -279,7 +279,7 @@ func TestAdminModel_UpdateVersionPackageExecFailed(t *testing.T) {
 		t.Fatalf("trigger: %v", err)
 	}
 	if _, err := m.UpdateVersionPackage(v.Id, "h", 1, "u"); err == nil ||
-		!strings.Contains(err.Error(), "更新版本包体失败") {
-		t.Fatalf("UpdateVersionPackage update failed = %v, want 更新版本包体失败", err)
+		!strings.Contains(err.Error(), "failed to update version package") {
+		t.Fatalf("UpdateVersionPackage update failed = %v, want failed to update version package", err)
 	}
 }

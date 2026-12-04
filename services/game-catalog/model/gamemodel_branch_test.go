@@ -26,8 +26,8 @@ func TestGameModel_CorruptScreenshots(t *testing.T) {
 		t.Fatalf("corrupt screenshots: %v", err)
 	}
 
-	if _, err := m.Get("g-shot"); err == nil || !strings.Contains(err.Error(), "解析游戏数组字段失败") {
-		t.Fatalf("Get corrupt screenshots = %v, want 解析游戏数组字段失败", err)
+	if _, err := m.Get("g-shot"); err == nil || !strings.Contains(err.Error(), "failed to parse game array field") {
+		t.Fatalf("Get corrupt screenshots = %v, want failed to parse game array field", err)
 	}
 	if games, total := m.List(GameFilter{Limit: 5}); games != nil || total != 0 {
 		t.Fatalf("List corrupt screenshots = %d/%d, want nil/0", len(games), total)
@@ -77,8 +77,8 @@ func TestGameModel_SetTagsUpdateFailed(t *testing.T) {
 	m := newTestGameModel(t, true)
 	failGamesUpdateTrigger(t, m)
 	if _, err := m.SetTags("game-elden-ring", []string{"x"}); err == nil ||
-		!strings.Contains(err.Error(), "更新游戏标签失败") {
-		t.Fatalf("SetTags update failed = %v, want 更新游戏标签失败", err)
+		!strings.Contains(err.Error(), "failed to update game tags") {
+		t.Fatalf("SetTags update failed = %v, want failed to update game tags", err)
 	}
 }
 
@@ -87,8 +87,8 @@ func TestGameModel_SetStatusUpdateFailed(t *testing.T) {
 	m := newTestGameModel(t, true)
 	failGamesUpdateTrigger(t, m)
 	if _, err := m.SetStatus("game-elden-ring", "offline", ""); err == nil ||
-		!strings.Contains(err.Error(), "更新游戏状态失败") {
-		t.Fatalf("SetStatus update failed = %v, want 更新游戏状态失败", err)
+		!strings.Contains(err.Error(), "failed to update game status") {
+		t.Fatalf("SetStatus update failed = %v, want failed to update game status", err)
 	}
 }
 

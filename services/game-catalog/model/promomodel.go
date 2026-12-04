@@ -1,12 +1,15 @@
 package model
 
-// GP-403 单层渠道推广（F22）：渠道标识登记、推广链接点击、归因窗口、
-// 渠道包（下载）追踪、变更历史（复用 audit_logs）。表建在 CreateAdminTables
-// （与评价/收藏同批），CRUD 在本文件（userreviewmodel.go 同款：方法挂
-// *AdminModel，归属与角色校验在 logic 层）。
+// GP-403 single-level channel promos (F22): channel code registration, promo
+// link clicks, attribution windows, channel package (download) tracking, and
+// change history (reuses audit_logs). Tables are created in CreateAdminTables
+// (same batch as reviews/favorites); CRUD lives in this file (same shape as
+// userreviewmodel.go: methods hang off *AdminModel; ownership and role checks
+// live in the logic layer).
 //
-// 口径边界：只做单层归因（渠道→用户），不引入多级代理（无 parent_id 列，
-// 代理层级不随本任务默认引入）。
+// Scope boundary: only single-level attribution (channel → user) is done; no
+// multi-level agency is introduced (no parent_id column; agency tiers are not
+// introduced by this task by default).
 
 import (
 	"database/sql"
@@ -15,22 +18,25 @@ import (
 	"time"
 )
 
-// 渠道状态：disabled 渠道的推广链接不再计点击、不再归因（存量点击不受影响）。
+// Channel statuses: a disabled channel's promo links stop counting clicks and
+// stop attributing (existing clicks are unaffected).
 const (
 	PromoChannelActive   = "active"
 	PromoChannelDisabled = "disabled"
 )
 
-// 点击类型：click = 推广链接落地点击（归因窗口起算点）；download = 渠道包
-// 下载（渠道包追踪计数）。
+// Click kinds: click = promo link landing click (starts the attribution
+// window); download = channel package download (channel package tracking
+// count).
 const (
 	PromoClickClick    = "click"
 	PromoClickDownload = "download"
 )
 
-// PromoChannel 推广渠道（单层）。Code 为渠道标识（推广链接
-// ?channel=<code>），全局唯一；AttributionWindowHours 为归因窗口小时数，
-// 点击后超过窗口的注册不计入该渠道。
+// PromoChannel is a promo channel (single level). Code is the channel code
+// (promo link ?channel=<code>), globally unique; AttributionWindowHours is
+// the attribution window in hours — registrations past the window after a
+// click are not counted for the channel.
 type PromoChannel struct {
 	Id                     int64  `json:"id"`
 	Code                   string `json:"code"`
@@ -41,8 +47,10 @@ type PromoChannel struct {
 	UpdatedAt              string `json:"updated_at"`
 }
 
-// PromoClick 推广点击/下载记录。ClickId 唯一（client 携带，重放幂等）；
-// Channel 为渠道标识冗余，渠道改名后历史仍可读；UserId 归因命中时回写。
+// PromoClick is a promo click/download record. ClickId is unique (carried by
+// the client, replay-idempotent); Channel duplicates the channel code so
+// history stays readable after a channel rename; UserId is written back on an
+// attribution hit.
 type PromoClick struct {
 	Id         int64  `json:"id"`
 	ClickId    string `json:"click_id"`
@@ -55,16 +63,18 @@ type PromoClick struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-// ChannelStats 渠道包/渠道效果计数（窗口内）。
+// ChannelStats holds channel package/channel effectiveness counts (within
+// the window).
 type ChannelStats struct {
 	Clicks     int64 `json:"clicks"`
 	Downloads  int64 `json:"downloads"`
 	Attributes int64 `json:"attributed_users"`
 }
 
-// ---- 渠道登记 ----
+// ---- channel registration ----
 
-// CreatePromoChannel 新建渠道；code 撞唯一键由 logic 映射 409。
+// CreatePromoChannel creates a channel; a code colliding with the unique key
+// is mapped to 409 by the logic layer.
 func (m *AdminModel) CreatePromoChannel(code, name string, windowHours int64) (*PromoChannel, error) {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -86,21 +96,23 @@ func (m *AdminModel) CreatePromoChannel(code, name string, windowHours int64) (*
 	}, nil
 }
 
-// GetPromoChannel 按主键取渠道（不存在 → ErrPromoChannelNotFound）。
+// GetPromoChannel fetches a channel by primary key
+// (missing → ErrPromoChannelNotFound).
 func (m *AdminModel) GetPromoChannel(id int64) (*PromoChannel, error) {
 	return scanPromoChannel(m.db.QueryRow(
 		`SELECT id, code, name, attribution_window_hours, status, created_at, updated_at
 		 FROM promo_channels WHERE id = ?`, id))
 }
 
-// GetPromoChannelByCode 按渠道标识取渠道（推广链接解析入口）。
+// GetPromoChannelByCode fetches a channel by code (promo link resolution
+// entry).
 func (m *AdminModel) GetPromoChannelByCode(code string) (*PromoChannel, error) {
 	return scanPromoChannel(m.db.QueryRow(
 		`SELECT id, code, name, attribution_window_hours, status, created_at, updated_at
 		 FROM promo_channels WHERE code = ?`, code))
 }
 
-// ListPromoChannels 渠道列表（新→旧）。
+// ListPromoChannels lists channels (newest first).
 func (m *AdminModel) ListPromoChannels(limit, offset int) ([]*PromoChannel, error) {
 	rows, err := m.db.Query(
 		`SELECT id, code, name, attribution_window_hours, status, created_at, updated_at
@@ -121,8 +133,10 @@ func (m *AdminModel) ListPromoChannels(limit, offset int) ([]*PromoChannel, erro
 	return list, rows.Err()
 }
 
-// UpdatePromoChannel 改渠道名/归因窗口；窗口收紧后，既有点击按旧窗口已记录的
-// 事实不回改（历史结算不变，只影响其后新点击）。
+// UpdatePromoChannel updates the channel name/attribution window; after the
+// window is tightened, facts already recorded for existing clicks under the
+// old window are not rewritten (historical settlement is unchanged; only
+// later new clicks are affected).
 func (m *AdminModel) UpdatePromoChannel(id int64, name string, windowHours int64) (*PromoChannel, error) {
 	now := nowUTC()
 	if _, err := m.db.Exec(
@@ -133,7 +147,7 @@ func (m *AdminModel) UpdatePromoChannel(id int64, name string, windowHours int64
 	return m.GetPromoChannel(id)
 }
 
-// SetPromoChannelStatus 启用/停用渠道。
+// SetPromoChannelStatus enables/disables a channel.
 func (m *AdminModel) SetPromoChannelStatus(id int64, status string) (*PromoChannel, error) {
 	now := nowUTC()
 	if _, err := m.db.Exec(
@@ -155,9 +169,10 @@ func scanPromoChannel(row *sql.Row) (*PromoChannel, error) {
 	return &c, nil
 }
 
-// ---- 点击与归因 ----
+// ---- clicks and attribution ----
 
-// RecordPromoClick 记一条点击/下载；click_id 唯一键幂等（重放返回既有记录）。
+// RecordPromoClick records one click/download; the click_id unique key makes
+// it idempotent (replays return the existing record).
 func (m *AdminModel) RecordPromoClick(clickId string, ch *PromoChannel, kind, gameId string, now string) (*PromoClick, error) {
 	if now == "" {
 		now = nowUTC()
@@ -168,8 +183,8 @@ func (m *AdminModel) RecordPromoClick(clickId string, ch *PromoChannel, kind, ga
 		clickId, ch.Id, ch.Code, kind, gameId, now, now,
 	)
 	if err != nil {
-		// MySQL：无 OR IGNORE 语法，回落 INSERT IGNORE（按语法错误判定，
-		// 与 servermodel/userreviewmodel 同款）
+		// MySQL: no OR IGNORE syntax, fall back to INSERT IGNORE (detected via
+		// the syntax error, same shape as servermodel/userreviewmodel)
 		msg := err.Error()
 		if !strings.Contains(msg, "syntax") && !strings.Contains(msg, "near") {
 			return nil, err
@@ -189,7 +204,8 @@ func (m *AdminModel) RecordPromoClick(clickId string, ch *PromoChannel, kind, ga
 		return nil, err
 	}
 	if affected == 0 {
-		// 幂等命中：回读既有记录（重放不改归因结果）
+		// idempotent hit: read back the existing record (a replay does not
+		// change the attribution result)
 		return m.GetPromoClick(clickId)
 	}
 	if id, err = res.LastInsertId(); err != nil {
@@ -201,16 +217,19 @@ func (m *AdminModel) RecordPromoClick(clickId string, ch *PromoChannel, kind, ga
 	}, nil
 }
 
-// GetPromoClick 按 click_id 取点击记录（不存在 → ErrPromoClickNotFound）。
+// GetPromoClick fetches a click record by click_id
+// (missing → ErrPromoClickNotFound).
 func (m *AdminModel) GetPromoClick(clickId string) (*PromoClick, error) {
 	return scanPromoClick(m.db.QueryRow(
 		`SELECT id, click_id, channel_id, channel, user_id, kind, game_id, occurred_at, created_at
 		 FROM promo_clicks WHERE click_id = ?`, clickId))
 }
 
-// MarkClickAttributed 归因命中：回写归因到该点击的用户。user_id 未占位
-// （=0）时可归因；已归因到同一用户时视为幂等命中（返回 true 不再写）；
-// 已归因到他人则不覆盖（一点击一归因，渠道间不抢注）。
+// MarkClickAttributed marks an attribution hit: writes the attributed user
+// back onto the click. Attribution is possible while user_id is unclaimed
+// (=0); already attributed to the same user counts as an idempotent hit
+// (returns true without writing again); attributed to someone else is never
+// overwritten (one click, one attribution; channels do not steal claims).
 func (m *AdminModel) MarkClickAttributed(clickId string, userId int64) (bool, error) {
 	cur, err := m.GetPromoClick(clickId)
 	if err != nil {
@@ -244,13 +263,17 @@ func scanPromoClick(row *sql.Row) (*PromoClick, error) {
 	return &c, nil
 }
 
-// ChannelStats 渠道包/渠道效果计数（occurred_at 区间，闭区间字符串比较：
-// occurred_at 为定宽 RFC3339，字典序即时间序）。
+// ChannelStats computes channel package/channel effectiveness counts over an
+// occurred_at range (string comparison over a closed interval: occurred_at is
+// fixed-width RFC3339, so lexicographic order equals time order).
 //
-// 口径注记：kind 常量以 SQL 字面量内联而非占位符——SELECT 中的 ? 在语句文本里
-// 先于 WHERE 出现，若全部走占位符，channel/from/to 的参数会被 CASE 吃掉
-// （SQLite 按 ? 的文本位置编号），条件永远不命中且聚合返回 NULL。
-// COALESCE 兜底空集（无记录时 SUM 为 NULL）。
+// Convention note: the kind constants are inlined as SQL literals rather than
+// placeholders — the ? inside the SELECT appears earlier in the statement
+// text than the WHERE ones, and if everything went through placeholders the
+// channel/from/to parameters would be swallowed by the CASE expressions
+// (SQLite numbers ? by text position), the conditions would never match and
+// the aggregates would return NULL. COALESCE guards the empty set (SUM is
+// NULL with no records).
 func (m *AdminModel) ChannelStats(channelCode string, from, to string) (*ChannelStats, error) {
 	s := &ChannelStats{}
 	args := []any{channelCode}
@@ -278,13 +301,17 @@ func (m *AdminModel) ChannelStats(channelCode string, from, to string) (*Channel
 	return s, nil
 }
 
-// PrunePromoClicks 渠道点击归档：先按 occurred_at < cutoff 删除过期行（时间
-// 保留窗口），再若剩余行数超 maxRows，按最早发生者裁剪到上限（容量兜底，
-// 防极端流量下长期追加无限膨胀）。cutoff 空 = 不做时间清理；maxRows <= 0 =
-// 不做容量裁剪。返回本轮总删除行数。occurred_at 为定宽 RFC3339，字符串比较
-// 即时间序（与 ChannelStats 同口径）。容量裁剪用嵌套派生表（SQLite/MySQL
-// 双方言同一形态；MySQL 不允许 UPDATE/DELETE 的目标表出现在子查询 FROM 直接
-// 层，故多包一层）。
+// PrunePromoClicks archives channel clicks: first delete rows past the time
+// retention window (occurred_at < cutoff), then, if the remaining rows exceed
+// maxRows, trim the earliest-occurring ones down to the cap (capacity guard
+// against unbounded growth from sustained writes under extreme traffic).
+// Empty cutoff = no time-based cleanup; maxRows <= 0 = no capacity trimming.
+// Returns the total rows deleted in this round. occurred_at is fixed-width
+// RFC3339, so string comparison equals time order (same convention as
+// ChannelStats). Capacity trimming uses a nested derived table (same shape on
+// both SQLite/MySQL dialects; MySQL does not allow an UPDATE/DELETE target
+// table to appear at the direct FROM level of a subquery, hence the extra
+// wrapping layer).
 func (m *AdminModel) PrunePromoClicks(cutoff string, maxRows int64) (int64, error) {
 	var total int64
 	if cutoff != "" {
@@ -322,9 +349,11 @@ func (m *AdminModel) PrunePromoClicks(cutoff string, maxRows int64) (int64, erro
 	return total, nil
 }
 
-// IsClickWithinWindow 归因窗口判定：点击时刻 + 窗口小时数 ≥ 发生时刻。
-// occurred 为空视为"刚刚"（调用方兜底）。解析失败按窗口外处理（fail-closed，
-// 避免把无法定界的注册算进渠道业绩）。
+// IsClickWithinWindow decides the attribution window: click time + window
+// hours >= occurrence time. Empty occurred is treated as "just now" (the
+// caller guards it). Parse failure counts as outside the window
+// (fail-closed, so registrations that cannot be bounded are not credited to
+// channel performance).
 func IsClickWithinWindow(clickAt string, windowHours int64, at string) bool {
 	clicked, err := time.Parse(time.RFC3339, clickAt)
 	if err != nil {

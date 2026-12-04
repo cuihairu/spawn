@@ -354,8 +354,8 @@ func TestCorruptedArrayColumns(t *testing.T) {
 				t.Fatalf("corrupt column: %v", err)
 			}
 
-			if _, err := m.Get("g-bad"); err == nil || !strings.Contains(err.Error(), "解析游戏数组字段失败") {
-				t.Fatalf("Get corrupt %s = %v, want 解析游戏数组字段失败", col, err)
+			if _, err := m.Get("g-bad"); err == nil || !strings.Contains(err.Error(), "failed to parse game array field") {
+				t.Fatalf("Get corrupt %s = %v, want failed to parse game array field", col, err)
 			}
 			if games, total := m.List(GameFilter{Limit: 5}); games != nil || total != 0 {
 				t.Fatalf("List corrupt %s = %d/%d, want nil/0", col, len(games), total)

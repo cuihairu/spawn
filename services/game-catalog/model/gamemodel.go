@@ -18,7 +18,8 @@ import (
 
 var ErrGameNotFound = errors.New("game not found")
 
-// 游戏发布/审核状态（GP-103 提审流）。存量与旧调用方空值回 approved 保持可见。
+// Game publish/review statuses (GP-103 submission flow). Legacy and old-caller empty values
+// fall back to approved to stay visible.
 const (
 	GameStatusDraft    = "draft"
 	GameStatusPending  = "pending"
@@ -62,23 +63,26 @@ type GameFilter struct {
 	Sort     string
 }
 
-// 缓存参数：进程内 TTL+LRU（设计决策见 docs/development-guide.md
-// 「数据库集成 → 设计决策」）。60s TTL 同时兜底任何失效遗漏的最终一致性。
+// Cache parameters: in-process TTL+LRU (design decision in docs/development-guide.md
+// "Database integration → Design decisions"). The 60s TTL also backstops eventual consistency
+// for any missed invalidation.
 const (
 	defaultGameCacheTTL = 60 * time.Second
 	defaultGameCacheMax = 4096
 )
 
-// GameModel 游戏数据访问层（MySQL/SQLite 双驱动，表结构见 CreateGamesTable）。
-// Get 读进程内缓存；Create 走统一失效点；不做负缓存（未找到/错误不写入）。
-// List/Featured/Recommend 每次全量读取后在应用侧过滤排序——游戏目录为数百行
-// 量级，且排序/轮转语义需与原内存仓保持一致，不下推 SQL。
+// GameModel game data access layer (MySQL/SQLite dual driver; table schema in CreateGamesTable).
+// Get reads the in-process cache; Create invalidates through a single point; no negative caching
+// (not-found/errors are not written). List/Featured/Recommend read the full set each time and
+// filter/sort in the application — the catalog is on the order of hundreds of rows, and the
+// sort/rotation semantics must stay identical to the original in-memory repository, so it is
+// not pushed down to SQL.
 type GameModel struct {
 	db    *sql.DB
 	cache *cache.Cache[string, Game]
 }
 
-// GameStore 游戏仓储接口：ServiceContext 面向接口依赖，测试可注入故障实现。
+// GameStore game repository interface: ServiceContext depends on the interface so tests can inject fault implementations.
 type GameStore interface {
 	List(filter GameFilter) ([]*Game, int)
 	Get(id string) (*Game, error)
@@ -91,7 +95,7 @@ type GameStore interface {
 
 var _ GameStore = (*GameModel)(nil)
 
-// NewGameModel 创建游戏模型（缓存默认开启）
+// NewGameModel creates the game model (cache enabled by default)
 func NewGameModel(db *sql.DB) *GameModel {
 	return &GameModel{
 		db:    db,
@@ -101,7 +105,8 @@ func NewGameModel(db *sql.DB) *GameModel {
 
 const gameColumns = "id, title, description, genres, platforms, tags, release_date, developer, publisher, score, trending_score, cover_image, screenshots, video_url, changelog, developer_website, store_link, download_url, play_url, status, review_reason"
 
-// 迁移列（已有库 CREATE TABLE IF NOT EXISTS 不会补列）：SQLite/MySQL 同语法 ADD COLUMN。
+// Migration columns (existing databases are not backfilled by CREATE TABLE IF NOT EXISTS):
+// SQLite/MySQL share the same ADD COLUMN syntax.
 var gameColumnDDL = map[string]string{
 	"screenshots":       "screenshots VARCHAR(2048) NOT NULL DEFAULT ''",
 	"video_url":         "video_url VARCHAR(512) NOT NULL DEFAULT ''",
@@ -114,8 +119,8 @@ var gameColumnDDL = map[string]string{
 	"review_reason":     "review_reason VARCHAR(1024) NOT NULL DEFAULT ''",
 }
 
-// CreateGamesTable 创建游戏表（开发使用）。先尝试 SQLite 方言，失败回落
-// MySQL（与 user-service.CreateUsersTable 同款双格式策略）。
+// CreateGamesTable creates the games table (for development). Tries the SQLite dialect first and
+// falls back to MySQL on failure (same dual-format strategy as user-service.CreateUsersTable).
 func (m *GameModel) CreateGamesTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS games (
@@ -170,11 +175,11 @@ func (m *GameModel) CreateGamesTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建游戏表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create games table (tried both SQLite and MySQL forms): %w", err)
 		}
 	}
 
-	// 存量库不因 CREATE TABLE IF NOT EXISTS 自动补列，显式迁移缺失列（幂等）。
+	// Existing databases are not backfilled by CREATE TABLE IF NOT EXISTS; migrate missing columns explicitly (idempotent).
 	if err := m.ensureGameColumns(); err != nil {
 		return err
 	}
@@ -182,7 +187,8 @@ func (m *GameModel) CreateGamesTable() error {
 	return nil
 }
 
-// ensureGameColumns 幂等补列：已存在库缺列时 ALTER TABLE ADD COLUMN（SQLite/MySQL 同语法）。
+// ensureGameColumns idempotent column backfill: ALTER TABLE ADD COLUMN when an existing database
+// lacks a column (same syntax on SQLite/MySQL).
 func (m *GameModel) ensureGameColumns() error {
 	existing, err := m.tableColumns()
 	if err != nil {
@@ -193,13 +199,14 @@ func (m *GameModel) ensureGameColumns() error {
 			continue
 		}
 		if _, err := m.db.Exec("ALTER TABLE games ADD COLUMN " + ddl); err != nil {
-			return fmt.Errorf("添加游戏表列 %s 失败: %w", col, err)
+			return fmt.Errorf("failed to add games table column %s: %w", col, err)
 		}
 	}
 	return nil
 }
 
-// tableColumns 读取 games 表列名集合：先试 SQLite PRAGMA，失败回落 MySQL SHOW COLUMNS。
+// tableColumns reads the games table column-name set: tries SQLite PRAGMA first, falls back to
+// MySQL SHOW COLUMNS on failure.
 func (m *GameModel) tableColumns() (map[string]bool, error) {
 	rows, err := m.db.Query("PRAGMA table_info(games)")
 	if err == nil {
@@ -210,7 +217,7 @@ func (m *GameModel) tableColumns() (map[string]bool, error) {
 			var name, ctype string
 			var dflt sql.NullString
 			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-				return nil, fmt.Errorf("读取 SQLite 表结构失败: %w", err)
+				return nil, fmt.Errorf("failed to read SQLite table schema: %w", err)
 			}
 			cols[name] = true
 		}
@@ -219,7 +226,7 @@ func (m *GameModel) tableColumns() (map[string]bool, error) {
 
 	rows, err = m.db.Query("SHOW COLUMNS FROM games")
 	if err != nil {
-		return nil, fmt.Errorf("读取表结构失败: %w", err)
+		return nil, fmt.Errorf("failed to read table schema: %w", err)
 	}
 	defer rows.Close()
 	cols := map[string]bool{}
@@ -227,15 +234,15 @@ func (m *GameModel) tableColumns() (map[string]bool, error) {
 		var field, typ, null, key, extra string
 		var dflt sql.NullString
 		if err := rows.Scan(&field, &typ, &null, &key, &dflt, &extra); err != nil {
-			return nil, fmt.Errorf("读取 MySQL 表结构失败: %w", err)
+			return nil, fmt.Errorf("failed to read MySQL table schema: %w", err)
 		}
 		cols[field] = true
 	}
 	return cols, rows.Err()
 }
 
-// Seed 按给定条目写入游戏（显式保留 id，跳过 nil 与空 id），
-// 供内嵌种子初始化与测试装载。
+// Seed writes games from the given entries (ids kept explicitly; nil and empty-id entries
+// skipped), used for embedded seed initialization and test loading.
 func (m *GameModel) Seed(games []*Game) error {
 	for _, game := range games {
 		if game == nil || game.Id == "" {
@@ -248,11 +255,11 @@ func (m *GameModel) Seed(games []*Game) error {
 	return nil
 }
 
-// SeedIfEmpty 表为空时写入内嵌种子数据（首次启动初始化演示目录）。
+// SeedIfEmpty writes the embedded seed data when the table is empty (initializes the demo catalog on first start).
 func (m *GameModel) SeedIfEmpty() error {
 	var count int
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM games`).Scan(&count); err != nil {
-		return fmt.Errorf("统计游戏数失败: %w", err)
+		return fmt.Errorf("failed to count games: %w", err)
 	}
 	if count > 0 {
 		return nil
@@ -272,13 +279,14 @@ func (m *GameModel) insertRow(game *Game) error {
 		normalizeGameStatus(game.Status), game.ReviewReason,
 	)
 	if err != nil {
-		return fmt.Errorf("写入游戏失败: %w", err)
+		return fmt.Errorf("failed to write game: %w", err)
 	}
 	return nil
 
 }
 
-// normalizeGameStatus 归一游戏状态；空值（存量库 / 旧调用方）回 approved 保持可见。
+// normalizeGameStatus normalizes a game status; empty values (existing databases / old callers)
+// fall back to approved to stay visible.
 func normalizeGameStatus(status string) string {
 	switch status {
 	case GameStatusDraft, GameStatusPending, GameStatusApproved, GameStatusRejected, GameStatusOffline:
@@ -288,7 +296,7 @@ func normalizeGameStatus(status string) string {
 	}
 }
 
-// encodeList 序列化字符串数组为 JSON 文本（nil 归一为空数组）。
+// encodeList serializes a string slice to JSON text (nil normalized to an empty array).
 func encodeList(list []string) string {
 	if list == nil {
 		list = []string{}
@@ -297,19 +305,19 @@ func encodeList(list []string) string {
 	return string(b)
 }
 
-// decodeList 反序列化 JSON 文本为字符串数组（空串视为空数组）。
+// decodeList deserializes JSON text to a string slice (empty string treated as an empty array).
 func decodeList(raw string) ([]string, error) {
 	if raw == "" {
 		return []string{}, nil
 	}
 	var list []string
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil, fmt.Errorf("解析游戏数组字段失败: %w", err)
+		return nil, fmt.Errorf("failed to parse game array field: %w", err)
 	}
 	return list, nil
 }
 
-// cloneGame 深拷贝 Game 值（切片字段单独复制，杜绝别名共享）。
+// cloneGame deep-copies a Game value (slice fields copied individually to prevent aliasing).
 func cloneGame(g Game) Game {
 	g.Genres = append([]string(nil), g.Genres...)
 	g.Platforms = append([]string(nil), g.Platforms...)
@@ -320,11 +328,11 @@ func cloneGame(g Game) Game {
 
 func gameKeyID(id string) string { return "id:" + id }
 
-// Get 按 id 查找游戏（读缓存）。未命中返回 ErrGameNotFound 哨兵。
+// Get finds a game by id (reads the cache). Returns the ErrGameNotFound sentinel on miss.
 func (m *GameModel) Get(id string) (*Game, error) {
 	key := gameKeyID(id)
 	if cached, ok := m.cache.Get(key); ok {
-		game := cloneGame(cached) // 值副本：切片字段深拷，调用方改动不回灌缓存
+		game := cloneGame(cached) // value copy: slice fields deep-copied, caller mutations do not flow back into the cache
 		return &game, nil
 	}
 
@@ -343,7 +351,7 @@ func (m *GameModel) Get(id string) (*Game, error) {
 		return nil, ErrGameNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询游戏失败: %w", err)
+		return nil, fmt.Errorf("failed to query game: %w", err)
 	}
 
 	if game.Genres, err = decodeList(genres); err != nil {
@@ -363,8 +371,9 @@ func (m *GameModel) Get(id string) (*Game, error) {
 	return game, nil
 }
 
-// Create 新建游戏：分配 uuid 主键并落库，失效新行缓存键
-// （负缓存不存在，通常无键可删；防御同 id 重建路径）。
+// Create creates a new game: allocates a uuid primary key and persists it, invalidating the
+// new row's cache key (no negative cache, usually no key to delete; guards the same-id
+// rebuild path).
 func (m *GameModel) Create(game *Game) (*Game, error) {
 	if game == nil {
 		return nil, errors.New("game payload required")
@@ -379,8 +388,9 @@ func (m *GameModel) Create(game *Game) (*Game, error) {
 	return game, nil
 }
 
-// SetTags 整体替换游戏标签（全量覆盖，幂等）：先读确认存在，再 UPDATE 并失效缓存。
-// 标签为展示信息（如「联运」），能力开通由独立映射表控制，本方法不触碰能力配置。
+// SetTags replaces a game's tags wholesale (full overwrite, idempotent): reads first to confirm
+// existence, then UPDATEs and invalidates the cache. Tags are display info (e.g. "co-publishing");
+// capability grants are controlled by a separate mapping table and untouched by this method.
 func (m *GameModel) SetTags(id string, tags []string) (*Game, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, ErrGameNotFound
@@ -392,14 +402,15 @@ func (m *GameModel) SetTags(id string, tags []string) (*Game, error) {
 		tags = []string{}
 	}
 	if _, err := m.db.Exec(`UPDATE games SET tags = ? WHERE id = ?`, encodeList(tags), id); err != nil {
-		return nil, fmt.Errorf("更新游戏标签失败: %w", err)
+		return nil, fmt.Errorf("failed to update game tags: %w", err)
 	}
 	m.cache.Delete(gameKeyID(id))
 	return m.Get(id)
 }
 
-// SetStatus 更新游戏发布/审核状态与原因（提审/审核/上下架共用）。
-// 状态归一化保证空值回落 approved；写后失效缓存再读回。
+// SetStatus updates a game's publish/review status and reason (shared by submission/review/
+// listing changes). Status normalization guarantees empty values fall back to approved; the
+// cache is invalidated after the write, then read back.
 func (m *GameModel) SetStatus(id, status, reason string) (*Game, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, ErrGameNotFound
@@ -410,18 +421,19 @@ func (m *GameModel) SetStatus(id, status, reason string) (*Game, error) {
 	status = normalizeGameStatus(status)
 	if _, err := m.db.Exec(`UPDATE games SET status = ?, review_reason = ? WHERE id = ?`,
 		status, reason, id); err != nil {
-		return nil, fmt.Errorf("更新游戏状态失败: %w", err)
+		return nil, fmt.Errorf("failed to update game status: %w", err)
 	}
 	m.cache.Delete(gameKeyID(id))
 	return m.Get(id)
 }
 
-// all 全量读取游戏目录，按 id 排序保证跨方言确定性
-// （原内存仓为插入序；并列趋势分的排序由此回退到 id 序）。
+// all reads the whole catalog, ordered by id for cross-dialect determinism
+// (the original in-memory repository used insertion order; tied trending scores therefore
+// fall back to id order).
 func (m *GameModel) all() ([]*Game, error) {
 	rows, err := m.db.Query(`SELECT ` + gameColumns + ` FROM games ORDER BY id`)
 	if err != nil {
-		return nil, fmt.Errorf("查询游戏列表失败: %w", err)
+		return nil, fmt.Errorf("failed to list games: %w", err)
 	}
 	defer rows.Close()
 
@@ -435,7 +447,7 @@ func (m *GameModel) all() ([]*Game, error) {
 			&screenshots, &game.VideoUrl, &game.Changelog,
 			&game.DeveloperWebsite, &game.StoreLink, &game.DownloadUrl, &game.PlayUrl,
 			&game.Status, &game.ReviewReason); err != nil {
-			return nil, fmt.Errorf("读取游戏行失败: %w", err)
+			return nil, fmt.Errorf("failed to scan game row: %w", err)
 		}
 		if game.Genres, err = decodeList(genres); err != nil {
 			return nil, err
@@ -452,12 +464,12 @@ func (m *GameModel) all() ([]*Game, error) {
 		games = append(games, game)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历游戏行失败: %w", err)
+		return nil, fmt.Errorf("failed to iterate game rows: %w", err)
 	}
 	return games, nil
 }
 
-// List 按过滤条件列出游戏（应用侧过滤 + 稳定排序 + 分页钳制）。
+// List lists games by filter (application-side filtering + stable sort + clamped pagination).
 func (m *GameModel) List(filter GameFilter) ([]*Game, int) {
 	games, err := m.all()
 	if err != nil {
@@ -486,8 +498,8 @@ func (m *GameModel) List(filter GameFilter) ([]*Game, int) {
 	return result, total
 }
 
-// Featured 按趋势分降序列出热门游戏；limit<=0 或超界时返回全量。
-// 只露出已上架游戏（与公开目录口径一致）。
+// Featured lists trending games by trending score desc; returns everything when limit<=0 or
+// out of range. Only listed (approved) games are exposed (consistent with the public catalog policy).
 func (m *GameModel) Featured(limit int) []*Game {
 	games, err := m.all()
 	if err != nil {
@@ -511,8 +523,9 @@ func (m *GameModel) Featured(limit int) []*Game {
 	return cloned[:limit]
 }
 
-// Recommend 按题材池轮转推荐：userId 经 FNV 哈希决定起点，
-// 同一 userId 结果确定；题材无命中时回落全量池；limit<=0 取 5。
+// Recommend rotates through a genre pool: the userId is FNV-hashed to pick the start offset,
+// so the same userId gets deterministic results; falls back to the full pool when no genre
+// matches; limit<=0 defaults to 5.
 func (m *GameModel) Recommend(userId string, genres []string, limit int) []*Game {
 	games, err := m.all()
 	if err != nil {
@@ -761,4 +774,4 @@ const defaultGameSeed = `[
 		"trending_score": 78,
 		"cover_image": "https://images.tappi.dev/apex-legends.jpg"
 	}
-]`
+]` // i18n-keep

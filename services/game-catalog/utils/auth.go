@@ -9,24 +9,25 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTClaims JWT 载荷（与 user-service/content-service 保持一致）
+// JWTClaims is the JWT payload (kept consistent with
+// user-service/content-service).
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth JWT 认证工具
+// Auth is the JWT authentication utility.
 type Auth struct {
 	jwtSecret []byte
 }
 
-// NewAuth 创建认证工具
+// NewAuth creates the authentication utility.
 func NewAuth(jwtSecret string) *Auth {
 	return &Auth{jwtSecret: []byte(jwtSecret)}
 }
 
-// ParseToken 解析JWT令牌
+// ParseToken parses a JWT token.
 func (a *Auth) ParseToken(tokenString string) (*JWTClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -51,7 +52,7 @@ func (a *Auth) ParseToken(tokenString string) (*JWTClaims, error) {
 	return claims, nil
 }
 
-// ValidateToken 验证令牌有效性
+// ValidateToken checks whether a token is valid.
 func (a *Auth) ValidateToken(tokenString string) (bool, error) {
 	_, err := a.ParseToken(tokenString)
 	if err != nil {
@@ -60,7 +61,7 @@ func (a *Auth) ValidateToken(tokenString string) (bool, error) {
 	return true, nil
 }
 
-// GetUserIdFromToken 从令牌中获取用户ID
+// GetUserIdFromToken extracts the user id from a token.
 func (a *Auth) GetUserIdFromToken(tokenString string) (int64, error) {
 	claims, err := a.ParseToken(tokenString)
 	if err != nil {
@@ -69,16 +70,19 @@ func (a *Auth) GetUserIdFromToken(tokenString string) (int64, error) {
 	return claims.UserId, nil
 }
 
-// WellKnownDevJWTSecret 仓库内置演示密钥（etc/*.yaml 与 docker-compose 的
-// 默认值，源码可见）。用它签出的令牌可伪造任意用户：除本地开发外必须以
-// JWT_SECRET 环境变量覆盖，启动期命中此值会大声告警（GP-004 生产接入）。
+// WellKnownDevJWTSecret is the demo secret built into the repo (the default
+// in etc/*.yaml and docker-compose, visible in source). Tokens signed with it
+// can impersonate any user: outside local development it must be overridden
+// via the JWT_SECRET environment variable, and startup logs a loud warning
+// when this value is in effect (GP-004 production hardening).
 const WellKnownDevJWTSecret = "tappi-user-service-jwt-secret-key-2024"
 
-// ValidateJWTSecret 启动期校验 JWT 密钥：空密钥（未配置）直接拒绝，
-// 避免以空密钥静默签发可被任何人复算的令牌。
+// ValidateJWTSecret validates the JWT secret at startup: an empty secret
+// (unconfigured) is rejected outright, avoiding silently issuing tokens that
+// anyone could recompute with an empty key.
 func ValidateJWTSecret(secret string) error {
 	if strings.TrimSpace(secret) == "" {
-		return errors.New("JWT 密钥未配置：签发/校验令牌需要显式密钥（环境变量 JWT_SECRET）")
+		return errors.New("JWT secret not configured: an explicit secret is required to issue/verify tokens (environment variable JWT_SECRET)")
 	}
 	return nil
 }

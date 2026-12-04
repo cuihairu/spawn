@@ -1,25 +1,28 @@
 package model
 
-// GP-402 经营分析事实投递 outbox（本地持久化补偿）：data-panel 短时不可达
-// 时，download 事实事件先落本表（at-least-once），由定时 Relay 重投；
-// data-panel 侧 platform_events UNIQUE(event_id) 摄入幂等，重投不重复计
-// 事实。outbox 只做交付队列，不参与包体下载主流程。
+// GP-402 analytics fact-delivery outbox (local persistent compensation): when
+// data-panel is briefly unreachable, download fact events are first written
+// to this table (at-least-once) and redelivered by a scheduled Relay;
+// ingestion on the data-panel side is idempotent via platform_events
+// UNIQUE(event_id), so redelivery never double-counts facts. The outbox is
+// only a delivery queue and takes no part in the main package-download flow.
 
 import (
 	"database/sql"
 	"fmt"
 )
 
-// 交付状态：pending 待投 / delivered 已投 / dropped 重试耗尽丢弃（留痕
-// 可审计，不永久占队）。
+// Delivery statuses: pending = awaiting delivery / delivered = delivered /
+// dropped = dropped after retries exhausted (kept as an auditable record,
+// never permanently occupies the queue).
 const (
 	AnalyticsOutboxPending   = "pending"
 	AnalyticsOutboxDelivered = "delivered"
 	AnalyticsOutboxDropped   = "dropped"
 )
 
-// AnalyticsOutboxRow 单条待投/已投事实事件（payload 为
-// {"events":[Event]} 原样 JSON，Relay 逐条重投）。
+// AnalyticsOutboxRow is a single pending/delivered fact event (payload is the
+// {"events":[Event]} JSON as-is; the Relay redelivers it item by item).
 type AnalyticsOutboxRow struct {
 	Id          int64  `json:"id"`
 	EventId     string `json:"event_id"`
@@ -40,7 +43,7 @@ func scanAnalyticsOutbox(r *AnalyticsOutboxRow) []any {
 		&r.LastError, &r.NextRetryAt, &r.DeliveredAt, &r.CreatedAt}
 }
 
-// AnalyticsOutboxModel 事实事件 outbox 数据访问。
+// AnalyticsOutboxModel is the data access layer for the fact-event outbox.
 type AnalyticsOutboxModel struct {
 	db *sql.DB
 }
@@ -79,13 +82,15 @@ func (m *AnalyticsOutboxModel) CreateTables() error {
 		KEY idx_analytics_outbox_retry (status, next_retry_at)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 	if err2 != nil {
-		return fmt.Errorf("创建经营分析 outbox 表失败（尝试了 SQLite 和 MySQL 格式）: %v", err2)
+		return fmt.Errorf("failed to create analytics outbox table (tried both SQLite and MySQL forms): %v", err2)
 	}
 	return nil
 }
 
-// Enqueue 事实事件入队（幂等：event_id 唯一，重复入队忽略，不重置既有的
-// 失败退避/尝试计数）。nextRetryAt 为同步首投失败后最早可重投时间。
+// Enqueue enqueues a fact event (idempotent: event_id is unique; duplicate
+// enqueues are ignored and do not reset the existing failure backoff/attempt
+// count). nextRetryAt is the earliest redelivery time after the first
+// synchronous delivery attempt fails.
 func (m *AnalyticsOutboxModel) Enqueue(eventId, eventType, payload, nextRetryAt string) error {
 	now := nowUTC()
 	_, err := m.db.Exec(
@@ -105,7 +110,8 @@ func (m *AnalyticsOutboxModel) Enqueue(eventId, eventType, payload, nextRetryAt 
 	return nil
 }
 
-// ListRetry 到期待投行（pending 且 next_retry_at <= now，按 id 升序，有界）。
+// ListRetry returns due pending rows (pending with next_retry_at <= now,
+// ordered by id ascending, bounded).
 func (m *AnalyticsOutboxModel) ListRetry(now string, limit int) ([]*AnalyticsOutboxRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -128,7 +134,8 @@ func (m *AnalyticsOutboxModel) ListRetry(now string, limit int) ([]*AnalyticsOut
 	return out, rows.Err()
 }
 
-// MarkDelivered 投递成功（幂等：仅 pending → delivered 转移）。
+// MarkDelivered records a successful delivery (idempotent: only the
+// pending → delivered transition).
 func (m *AnalyticsOutboxModel) MarkDelivered(eventId, at string) error {
 	_, err := m.db.Exec(
 		`UPDATE analytics_outbox SET status = ?, delivered_at = ? WHERE event_id = ? AND status = ?`,
@@ -137,8 +144,9 @@ func (m *AnalyticsOutboxModel) MarkDelivered(eventId, at string) error {
 	return err
 }
 
-// MarkFailed 记一次重试失败：attempts 覆盖，按调用方给的退避时间定下次
-// 重投（Relay 按 attempts 指数退避）。
+// MarkFailed records one failed retry: attempts is overwritten and the next
+// redelivery is scheduled at the caller-provided backoff time (the Relay
+// applies exponential backoff based on attempts).
 func (m *AnalyticsOutboxModel) MarkFailed(eventId string, attempts int, lastErr, nextRetryAt string) error {
 	_, err := m.db.Exec(
 		`UPDATE analytics_outbox SET attempts = ?, last_error = ?, next_retry_at = ? WHERE event_id = ? AND status = ?`,
@@ -147,7 +155,8 @@ func (m *AnalyticsOutboxModel) MarkFailed(eventId string, attempts int, lastErr,
 	return err
 }
 
-// MarkDropped 重试耗尽：置 dropped 留痕（不再重投，审计可查）。
+// MarkDropped marks retries exhausted: sets dropped to keep an audit trail
+// (no further redelivery, still visible to audits).
 func (m *AnalyticsOutboxModel) MarkDropped(eventId string, attempts int, lastErr string) error {
 	_, err := m.db.Exec(
 		`UPDATE analytics_outbox SET status = ?, attempts = ?, last_error = ? WHERE event_id = ?`,
@@ -156,8 +165,9 @@ func (m *AnalyticsOutboxModel) MarkDropped(eventId string, attempts int, lastErr
 	return err
 }
 
-// Prune 清理已终态行：delivered 按 delivered_at，dropped 按 created_at
-// （两者都早于 before 删除），返回删除行数。
+// Prune removes terminal-state rows: delivered by delivered_at, dropped by
+// created_at (both deleted when earlier than before); returns the number of
+// deleted rows.
 func (m *AnalyticsOutboxModel) Prune(before string) (int64, error) {
 	res, err := m.db.Exec(
 		`DELETE FROM analytics_outbox WHERE (status = ? AND delivered_at <> '' AND delivered_at < ?) OR (status = ? AND created_at < ?)`,
@@ -169,4 +179,4 @@ func (m *AnalyticsOutboxModel) Prune(before string) (int64, error) {
 	return res.RowsAffected()
 }
 
-// nowUTC 由 adminmodel.go 提供（同包同形态：RFC3339 UTC）。
+// nowUTC is provided by adminmodel.go (same package, same form: RFC3339 UTC).

@@ -1,10 +1,13 @@
 package model
 
-// GP-401 游戏评价（F04）与收藏（F05）：玩家评分、长评、评价举报、开发者
-// 回复、收藏游戏。表建在 CreateAdminTables（与区服/预约同批），CRUD 在本
-// 文件（servermodel.go 同款：方法挂 *AdminModel，归属校验在 logic 层）。
-// 命名避开既有提审域（game_reviews/GameReview/ListReviews 为审核队列，
-// 玩家长评一律 UserReview 前缀）。
+// GP-401 game reviews (F04) and favorites (F05): player ratings, long
+// reviews, review reports, dev replies, and favorite games. Tables are
+// created in CreateAdminTables (same batch as servers/reservations); CRUD
+// lives in this file (same shape as servermodel.go: methods hang off
+// *AdminModel; ownership checks live in the logic layer). Naming avoids the
+// existing submission-review domain (game_reviews/GameReview/ListReviews are
+// the moderation queue; player long reviews always use the UserReview
+// prefix).
 
 import (
 	"database/sql"
@@ -12,35 +15,41 @@ import (
 	"strings"
 )
 
-// queryer 事务内查询面（*sql.DB 与 *sql.Tx 同形，投票事务共用）。
+// queryer is the in-transaction query surface (same shape for *sql.DB and
+// *sql.Tx; shared by the vote transactions).
 type queryer interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// 评价举报状态（community reports 同款三态：未决/驳回/已处置）。
+// Review report statuses (same three states as community reports:
+// pending/dismissed/resolved).
 const (
 	ReviewReportPending   = "pending"
 	ReviewReportDismissed = "dismissed"
 	ReviewReportResolved  = "resolved"
 )
 
-// 哨兵 ErrUserReviewNotFound / ErrUserReviewExists / ErrReviewReportNotFound
-// 与其余域哨兵同放 adminmodel.go。
+// The sentinels ErrUserReviewNotFound / ErrUserReviewExists /
+// ErrReviewReportNotFound live in adminmodel.go alongside the other domain
+// sentinels.
 
-// RatingSummary 评分聚合（1-5 星均值 + 人数；无评分 count=0 average=0）。
+// RatingSummary is the rating aggregate (1-5 star average + count;
+// no ratings → count=0 average=0).
 type RatingSummary struct {
 	Average float64 `json:"average"`
 	Count   int64   `json:"count"`
 }
 
-// UserReview 玩家长评（一游戏一评 UNIQUE(game_id,user_id)）；开发者回复
-// 单条直接挂列（官方回复覆盖式更新，不建楼）。DeletedAt 非空 = 已被管理
-// 处置移除（软删，公开列表隐藏、作者可重评复活、管理可恢复）。
+// UserReview is a player long review (one review per game,
+// UNIQUE(game_id,user_id)); the single dev reply hangs directly on columns
+// (the official reply is updated overwrite-style, no threading). Non-empty
+// DeletedAt = removed by moderation (soft delete: hidden from the public
+// list, the author can re-review to revive it, admins can restore it).
 type UserReview struct {
 	Id         int64  `json:"id"`
 	GameId     string `json:"game_id"`
 	UserId     int64  `json:"user_id"`
-	Rating     int    `json:"rating"` // 作者当前评分（0=未评分，列表 LEFT JOIN 评分表）
+	Rating     int    `json:"rating"` // the author's current rating (0=unrated; list LEFT JOINs the ratings table)
 	Content    string `json:"content"`
 	DevReply   string `json:"dev_reply"`
 	DevReplyBy int64  `json:"dev_reply_by"`
@@ -48,10 +57,11 @@ type UserReview struct {
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
 	DeletedAt  string `json:"deleted_at"`
-	Votes      int64  `json:"votes"` // 有用票数（列表 COUNT 派生）
+	Votes      int64  `json:"votes"` // helpful-vote count (derived by the list COUNT)
 }
 
-// ReviewReport 长评举报（UNIQUE(reporter_id,review_id) 一人一评一报）。
+// ReviewReport is a long-review report (UNIQUE(reporter_id,review_id): one
+// report per reporter per review).
 type ReviewReport struct {
 	Id         int64  `json:"id"`
 	ReviewId   int64  `json:"review_id"`
@@ -64,17 +74,19 @@ type ReviewReport struct {
 	HandledAt  string `json:"handled_at"`
 }
 
-// GameFavorite 收藏游戏（复合主键幂等）。
+// GameFavorite is a favorited game (composite primary key, idempotent).
 type GameFavorite struct {
 	GameId    string `json:"game_id"`
 	UserId    int64  `json:"user_id"`
 	CreatedAt string `json:"created_at"`
 }
 
-// ---- 玩家评分（F04） ----
+// ---- player ratings (F04) ----
 
-// UpsertUserRating 写/覆盖评分（1-5 由 logic 校验）。UPDATE 命中即覆盖，
-// 未命中 INSERT，撞主键（并发首评）退回 UPDATE，双方言无差异。
+// UpsertUserRating writes/overwrites a rating (1-5 validated by the logic
+// layer). A hit UPDATE overwrites, a miss INSERTs, and a primary-key clash
+// (concurrent first rating) falls back to UPDATE — no difference between
+// dialects.
 func (m *AdminModel) UpsertUserRating(gameId string, userId int64, rating int) error {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -102,7 +114,8 @@ func (m *AdminModel) UpsertUserRating(gameId string, userId int64, rating int) e
 	return nil
 }
 
-// GetRatingSummary 评分聚合（AVG 空集 NULL → 0）。
+// GetRatingSummary returns the rating aggregate (AVG over an empty set is
+// NULL → 0).
 func (m *AdminModel) GetRatingSummary(gameId string) (*RatingSummary, error) {
 	var count int64
 	var avg sql.NullFloat64
@@ -119,7 +132,7 @@ func (m *AdminModel) GetRatingSummary(gameId string) (*RatingSummary, error) {
 	return s, nil
 }
 
-// GetUserRating 单人当前评分（未评分 0, nil）。
+// GetUserRating returns one user's current rating (unrated → 0, nil).
 func (m *AdminModel) GetUserRating(gameId string, userId int64) (int, error) {
 	var rating int
 	err := m.db.QueryRow(
@@ -134,11 +147,12 @@ func (m *AdminModel) GetUserRating(gameId string, userId int64) (int, error) {
 	return rating, nil
 }
 
-// ---- 玩家长评（F04） ----
+// ---- player long reviews (F04) ----
 
 const userReviewColumns = "id, game_id, user_id, content, dev_reply, dev_reply_by, dev_reply_at, created_at, updated_at, deleted_at"
 
-// scanUserReview 附加尾列 rating（列表 JOIN 评分表 COALESCE 0，单查不 JOIN）。
+// scanUserReview appends the trailing rating column (the list JOINs the
+// ratings table with COALESCE 0; the single fetch does not JOIN).
 func scanUserReview(r *UserReview) []any {
 	return []any{&r.Id, &r.GameId, &r.UserId, &r.Content, &r.DevReply, &r.DevReplyBy, &r.DevReplyAt, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt}
 }
@@ -147,9 +161,11 @@ func scanUserReviewWithRating(r *UserReview) []any {
 	return append(scanUserReview(r), &r.Rating, &r.Votes)
 }
 
-// CreateUserReview 发长评（一游戏一评，重复 409 语义由哨兵上抛）。唯一键
-// 命中已移除的软删记录时复活该行（作者重评 = 覆盖正文并清软删标记，
-// created_at 保留首次时间），否则按 ErrUserReviewExists 上抛。
+// CreateUserReview creates a long review (one review per game; the duplicate
+// 409 semantic is raised via the sentinel). When the unique key hits an
+// already-removed soft-deleted record, that row is revived (author re-review
+// = overwrite the content and clear the soft-delete mark, created_at keeps
+// the first time); otherwise ErrUserReviewExists is raised.
 func (m *AdminModel) CreateUserReview(r *UserReview) (*UserReview, error) {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -175,8 +191,10 @@ func (m *AdminModel) CreateUserReview(r *UserReview) (*UserReview, error) {
 	return r, nil
 }
 
-// reviveDeletedReview 复活软删评价（作者重评路径）：覆盖正文并清 deleted_at。
-// 命中未软删（0 行）时返回 nil，由调用方按 ErrUserReviewExists 处理。
+// reviveDeletedReview revives a soft-deleted review (author re-review path):
+// overwrites the content and clears deleted_at. Returns nil when it hits a
+// non-soft-deleted row (0 rows affected); the caller then handles it as
+// ErrUserReviewExists.
 func (m *AdminModel) reviveDeletedReview(gameID string, userID int64, content, now string) *UserReview {
 	res, err := m.db.Exec(
 		`UPDATE game_user_reviews SET content = ?, deleted_at = '', updated_at = ?
@@ -191,7 +209,8 @@ func (m *AdminModel) reviveDeletedReview(gameID string, userID int64, content, n
 	return m.getUserReviewByGameUser(gameID, userID)
 }
 
-// getUserReviewByGameUser 一游戏一评回读（复活路径复用唯一键定位）。
+// getUserReviewByGameUser reads back the one-review-per-game row (the revive
+// path reuses the unique key for locating it).
 func (m *AdminModel) getUserReviewByGameUser(gameID string, userID int64) *UserReview {
 	var r UserReview
 	if err := m.db.QueryRow(
@@ -203,7 +222,8 @@ func (m *AdminModel) getUserReviewByGameUser(gameID string, userID int64) *UserR
 	return &r
 }
 
-// GetUserReview 按主键查（不带评分 JOIN；作者/归属校验用轻查询）。
+// GetUserReview fetches by primary key (no rating JOIN; a light query for
+// author/ownership checks).
 func (m *AdminModel) GetUserReview(id int64) (*UserReview, error) {
 	var r UserReview
 	err := m.db.QueryRow(
@@ -218,9 +238,10 @@ func (m *AdminModel) GetUserReview(id int64) (*UserReview, error) {
 	return &r, nil
 }
 
-// ListUserReviewsByGame 公开长评列表（带作者评分 LEFT JOIN 与有用票 COUNT
-// 派生；只含未被移除的软删可见评价）。byVotes 为真按票数降序（同票新在前），
-// 否则新在前。返回 (items, total)。
+// ListUserReviewsByGame lists the public long reviews (with the author-rating
+// LEFT JOIN and helpful-vote COUNT derivation; only non-removed reviews —
+// soft-deleted ones stay hidden). byVotes=true orders by votes descending
+// (ties: newer first), otherwise newest first. Returns (items, total).
 func (m *AdminModel) ListUserReviewsByGame(gameId string, limit, offset int, byVotes bool) ([]*UserReview, int, error) {
 	var total int
 	if err := m.db.QueryRow(
@@ -254,9 +275,11 @@ func (m *AdminModel) ListUserReviewsByGame(gameId string, limit, offset int, byV
 	return out, total, rows.Err()
 }
 
-// VoteReview 长评有用票（一人一评一票）：评价存在、归属该游戏且未被移除才
-// 可投（否则 ErrUserReviewNotFound）；同人重复投幂等（IGNORE 不重复计数），
-// 返回最新票数。事务保证「校验存在 + 入票 + 计数」原子。
+// VoteReview adds a helpful vote to a long review (one vote per user per
+// review): the review must exist, belong to the game, and not be removed
+// (otherwise ErrUserReviewNotFound); repeat votes by the same user are
+// idempotent (IGNORE never double-counts) and the latest count is returned.
+// A transaction keeps "existence check + insert vote + count" atomic.
 func (m *AdminModel) VoteReview(gameId string, reviewId, userId int64) (int64, error) {
 	tx, err := m.db.Begin()
 	if err != nil {
@@ -285,7 +308,8 @@ func (m *AdminModel) VoteReview(gameId string, reviewId, userId int64) (int64, e
 	return votes, tx.Commit()
 }
 
-// UnvoteReview 取消有用票（幂等：未投过删除 0 行），返回最新票数。
+// UnvoteReview removes a helpful vote (idempotent: no prior vote deletes 0
+// rows) and returns the latest count.
 func (m *AdminModel) UnvoteReview(gameId string, reviewId, userId int64) (int64, error) {
 	tx, err := m.db.Begin()
 	if err != nil {
@@ -307,7 +331,8 @@ func (m *AdminModel) UnvoteReview(gameId string, reviewId, userId int64) (int64,
 	return votes, tx.Commit()
 }
 
-// reviewVotable 校验评价可投票（存在、属该游戏、未移除）；否则哨兵上抛。
+// reviewVotable checks the review is votable (exists, belongs to the game,
+// not removed); otherwise the sentinel is raised.
 func reviewVotable(q queryer, gameId string, reviewId int64) error {
 	var exists int
 	err := q.QueryRow(
@@ -319,7 +344,7 @@ func reviewVotable(q queryer, gameId string, reviewId int64) error {
 	return err
 }
 
-// reviewVoteCount 统计单条长评的有用票数。
+// reviewVoteCount counts the helpful votes of one long review.
 func reviewVoteCount(q queryer, reviewId int64) (int64, error) {
 	var votes int64
 	if err := q.QueryRow(
@@ -330,8 +355,10 @@ func reviewVoteCount(q queryer, reviewId int64) (int64, error) {
 	return votes, nil
 }
 
-// UpdateUserReview 作者改评（content 覆盖，updated_at 前移；已移除的评价
-// 不再可编辑——公开视图已隐藏，作者应重评复活而非编辑旧评）。
+// UpdateUserReview lets the author edit a review (content overwritten,
+// updated_at advanced; removed reviews are no longer editable — they are
+// hidden from the public view, and the author should re-review to revive
+// rather than edit the old one).
 func (m *AdminModel) UpdateUserReview(id int64, content string) (*UserReview, error) {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -342,7 +369,8 @@ func (m *AdminModel) UpdateUserReview(id int64, content string) (*UserReview, er
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		// MySQL RowsAffected 只计变更行：内容未变也视为更新成功，回读校验存在性
+		// MySQL RowsAffected counts only changed rows: unchanged content still
+		// counts as a successful update, so read back to verify existence
 		if _, err := m.GetUserReview(id); err != nil {
 			return nil, err
 		}
@@ -350,8 +378,10 @@ func (m *AdminModel) UpdateUserReview(id int64, content string) (*UserReview, er
 	return m.GetUserReview(id)
 }
 
-// DeleteUserReview 管理处置「移除评价」：软删（置 deleted_at，公开列表隐藏、
-// 内容保留供恢复与审计；作者可重评复活、管理可恢复）。
+// DeleteUserReview implements the moderation "remove review" action: soft
+// delete (sets deleted_at; hidden from the public list, content kept for
+// restore and audit; the author can re-review to revive it, admins can
+// restore it).
 func (m *AdminModel) DeleteUserReview(id int64) error {
 	_, err := m.db.Exec(
 		`UPDATE game_user_reviews SET deleted_at = ? WHERE id = ? AND deleted_at = ''`,
@@ -360,8 +390,8 @@ func (m *AdminModel) DeleteUserReview(id int64) error {
 	return err
 }
 
-// RestoreUserReview 恢复被移除的评价（清软删标记）；返回是否命中一条已移除
-// 记录（未移除/不存在 → false）。
+// RestoreUserReview restores a removed review (clears the soft-delete mark);
+// returns whether it hit a removed record (not removed/missing → false).
 func (m *AdminModel) RestoreUserReview(id int64) (bool, error) {
 	res, err := m.db.Exec(
 		`UPDATE game_user_reviews SET deleted_at = '', updated_at = ? WHERE id = ? AND deleted_at <> ''`,
@@ -374,8 +404,8 @@ func (m *AdminModel) RestoreUserReview(id int64) (bool, error) {
 	return n == 1, err
 }
 
-// UpsertDevReply 开发者回复（覆盖式：同评一条官方回复，可更新；已移除的
-// 评价不再可回复）。
+// UpsertDevReply writes the dev reply (overwrite-style: one official reply
+// per review, updatable; removed reviews can no longer be replied to).
 func (m *AdminModel) UpsertDevReply(id, by int64, content string) (*UserReview, error) {
 	now := nowUTC()
 	if _, err := m.db.Exec(
@@ -387,7 +417,7 @@ func (m *AdminModel) UpsertDevReply(id, by int64, content string) (*UserReview, 
 	return m.GetUserReview(id)
 }
 
-// ---- 评价举报（F04） ----
+// ---- review reports (F04) ----
 
 const reviewReportColumns = "id, review_id, game_id, reporter_id, reason, status, handled_by, created_at, handled_at"
 
@@ -395,8 +425,10 @@ func scanReviewReport(r *ReviewReport) []any {
 	return []any{&r.Id, &r.ReviewId, &r.GameId, &r.ReporterId, &r.Reason, &r.Status, &r.HandledBy, &r.CreatedAt, &r.HandledAt}
 }
 
-// CreateReviewReport 举报（UNIQUE(reporter_id,review_id) 幂等：重复举报返回
-// 既有记录与 created=false，与开服预约同款 INSERT OR IGNORE 语义）。
+// CreateReviewReport creates a report (UNIQUE(reporter_id,review_id)
+// idempotent: a duplicate report returns the existing record with
+// created=false, the same INSERT OR IGNORE semantics as server-open
+// reservations).
 func (m *AdminModel) CreateReviewReport(r *ReviewReport) (*ReviewReport, bool, error) {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -428,7 +460,8 @@ func (m *AdminModel) CreateReviewReport(r *ReviewReport) (*ReviewReport, bool, e
 	return existing, false, err
 }
 
-// getReviewReport 按 (reporter_id, review_id) 查既有举报（幂等回读）。
+// getReviewReport fetches an existing report by (reporter_id, review_id)
+// (idempotent read-back).
 func (m *AdminModel) getReviewReport(reporterId, reviewId int64) (*ReviewReport, error) {
 	var r ReviewReport
 	err := m.db.QueryRow(
@@ -444,7 +477,7 @@ func (m *AdminModel) getReviewReport(reporterId, reviewId int64) (*ReviewReport,
 	return &r, nil
 }
 
-// GetReviewReport 按主键查举报。
+// GetReviewReport fetches a report by primary key.
 func (m *AdminModel) GetReviewReport(id int64) (*ReviewReport, error) {
 	var r ReviewReport
 	err := m.db.QueryRow(
@@ -459,7 +492,8 @@ func (m *AdminModel) GetReviewReport(id int64) (*ReviewReport, error) {
 	return &r, nil
 }
 
-// ListReviewReports 管理举报队列（status 空为全部，新在前）。
+// ListReviewReports lists the moderation report queue (empty status = all;
+// newest first).
 func (m *AdminModel) ListReviewReports(status string, limit, offset int) ([]*ReviewReport, int, error) {
 	q := `SELECT COUNT(*) FROM review_reports`
 	args := []any{}
@@ -493,7 +527,8 @@ func (m *AdminModel) ListReviewReports(status string, limit, offset int) ([]*Rev
 	return out, total, rows.Err()
 }
 
-// DecideReviewReportIfPending 未决才可处置（TOCTOU 条件更新，返回命中与否）。
+// DecideReviewReportIfPending decides only pending reports (TOCTOU
+// conditional update; returns whether it hit).
 func (m *AdminModel) DecideReviewReportIfPending(id, handledBy int64, status string) (bool, error) {
 	res, err := m.db.Exec(
 		`UPDATE review_reports SET status = ?, handled_by = ?, handled_at = ? WHERE id = ? AND status = ?`,
@@ -503,12 +538,14 @@ func (m *AdminModel) DecideReviewReportIfPending(id, handledBy int64, status str
 		return false, err
 	}
 	n, _ := res.RowsAffected()
-	// MySQL 只计变更行：pending→pending 不存在（状态必变），0 即非未决
+	// MySQL counts only changed rows: pending→pending cannot happen (the
+	// status always changes), so 0 means not pending
 	return n == 1, nil
 }
 
-// ResolvePendingReportsForReview 移除评价后同评其余未决举报批量结案
-// （queue 不留指向已删评价的悬空未决项）。
+// ResolvePendingReportsForReview bulk-resolves the remaining pending reports
+// of a review after it is removed (the queue keeps no dangling pending items
+// pointing at a deleted review).
 func (m *AdminModel) ResolvePendingReportsForReview(reviewId, handledBy int64) error {
 	_, err := m.db.Exec(
 		`UPDATE review_reports SET status = ?, handled_by = ?, handled_at = ? WHERE review_id = ? AND status = ?`,
@@ -517,8 +554,9 @@ func (m *AdminModel) ResolvePendingReportsForReview(reviewId, handledBy int64) e
 	return err
 }
 
-// ListPendingReportersByReview 同评未决举报的举报人（去重）。批量结案前取
-// 受众，供处置结果通知（GP-401 举报人通知回路）。
+// ListPendingReportersByReview lists the reporters of a review's pending
+// reports (deduplicated). Fetched before the bulk resolution as the audience
+// for disposition-result notifications (GP-401 reporter notification loop).
 func (m *AdminModel) ListPendingReportersByReview(reviewId int64) ([]int64, error) {
 	rows, err := m.db.Query(
 		`SELECT DISTINCT reporter_id FROM review_reports WHERE review_id = ? AND status = ?`,
@@ -539,9 +577,10 @@ func (m *AdminModel) ListPendingReportersByReview(reviewId int64) ([]int64, erro
 	return out, rows.Err()
 }
 
-// ---- 收藏游戏（F05） ----
+// ---- favorite games (F05) ----
 
-// AddFavorite 收藏（幂等：重复收藏返回既有与 created=false）。
+// AddFavorite favorites a game (idempotent: a duplicate favorite returns the
+// existing row with created=false).
 func (m *AdminModel) AddFavorite(gameId string, userId int64) (*GameFavorite, bool, error) {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -578,13 +617,14 @@ func (m *AdminModel) getFavorite(gameId string, userId int64) (*GameFavorite, er
 	return &f, nil
 }
 
-// RemoveFavorite 取消收藏（未收藏也是成功，幂等）。
+// RemoveFavorite unfavorites a game (not favorited also succeeds —
+// idempotent).
 func (m *AdminModel) RemoveFavorite(gameId string, userId int64) error {
 	_, err := m.db.Exec(`DELETE FROM game_favorites WHERE game_id = ? AND user_id = ?`, gameId, userId)
 	return err
 }
 
-// ListMyFavorites 我的收藏（新在前）。
+// ListMyFavorites lists the user's own favorites (newest first).
 func (m *AdminModel) ListMyFavorites(userId int64, limit int) ([]*GameFavorite, error) {
 	rows, err := m.db.Query(
 		`SELECT game_id, user_id, created_at FROM game_favorites WHERE user_id = ? ORDER BY created_at DESC, game_id ASC LIMIT ?`,
@@ -605,7 +645,8 @@ func (m *AdminModel) ListMyFavorites(userId int64, limit int) ([]*GameFavorite, 
 	return out, rows.Err()
 }
 
-// ListFavoriteUsersByGame 收藏人群（上线通知受众，去重自然成立）。
+// ListFavoriteUsersByGame lists the favorite audience (launch-notice
+// recipients; dedup holds naturally).
 func (m *AdminModel) ListFavoriteUsersByGame(gameId string, limit int) ([]int64, error) {
 	rows, err := m.db.Query(
 		`SELECT user_id FROM game_favorites WHERE game_id = ? ORDER BY user_id LIMIT ?`,

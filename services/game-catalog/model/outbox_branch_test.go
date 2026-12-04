@@ -27,16 +27,17 @@ func newOutboxModelDB(t *testing.T) (*AnalyticsOutboxModel, *sql.DB) {
 	return m, db
 }
 
-// 关库下 CreateTables：SQLite 建表失败 → 尝试 MySQL 格式 → 再败 → 返回
-// 「尝试了 SQLite 和 MySQL 格式」错误（覆盖双方言回退与失败出口）。
+// CreateTables on a closed db: SQLite create fails → tries the MySQL form →
+// fails again → returns the "(tried both SQLite and MySQL forms)" error
+// (covers the dual-dialect fallback and the failure exit).
 func TestOutbox_CreateTablesBothDialectsFail(t *testing.T) {
 	m, db := newOutboxModelDB(t)
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	if err := m.CreateTables(); err == nil ||
-		!strings.Contains(err.Error(), "尝试了 SQLite 和 MySQL 格式") {
-		t.Fatalf("CreateTables on closed db = %v, want 尝试了 SQLite 和 MySQL 格式", err)
+		!strings.Contains(err.Error(), "(tried both SQLite and MySQL forms)") {
+		t.Fatalf("CreateTables on closed db = %v, want (tried both SQLite and MySQL forms)", err)
 	}
 }
 
@@ -54,8 +55,8 @@ func TestNotifyOutbox_CreateTablesBothDialectsFail(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 	if err := m.CreateTables(); err == nil ||
-		!strings.Contains(err.Error(), "尝试了 SQLite 和 MySQL 格式") {
-		t.Fatalf("CreateTables on closed db = %v, want 尝试了 SQLite 和 MySQL 格式", err)
+		!strings.Contains(err.Error(), "(tried both SQLite and MySQL forms)") {
+		t.Fatalf("CreateTables on closed db = %v, want (tried both SQLite and MySQL forms)", err)
 	}
 }
 

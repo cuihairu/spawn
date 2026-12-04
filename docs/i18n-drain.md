@@ -28,6 +28,7 @@
 | `services/game-catalog/internal/logic/userreviewlogic.go` | 421, 425 | 举报复核结果推送文案（评价保留/已移除） | user-visible notification content |
 | `services/game-catalog/internal/logic/userreviewlogic.go` | 484 | 评价被移除推送文案（`您的评价因收到有效举报…`） | user-visible notification content |
 | `services/game-catalog/internal/logic/userreviewlogic.go` | 495 | 评价恢复推送文案（`您被移除的评价已恢复…`） | user-visible notification content |
+| `services/game-catalog/model/gamemodel.go` | 668–777 (8 lines) | `defaultGameSeed` 8 款游戏中文简介（description 值） | user-visible seed content data |
 
 ## 批次记录
 
@@ -38,3 +39,4 @@
 | 3 | `services/community/` rest + `services/user-service/` + `services/realtime-hub/` | 40 | 8d10723 | CJK zero in 3 dirs (184 exempt lines registered above); gofmt/vet clean; 5-module `-race` green; CI 47273121764 success |
 | 4 | `services/promotions/` + `pkg/resilience/` + `deploy/sandbox/` (integrator, mock-game-server) + `services/user-service-rpc/` | 34 | 0d3663f | CJK zero in all 4 scopes (1 exempt line registered above); gofmt/vet clean; 5-module `-race` green + 2 standalone modules build/vet green (GOWORK=off); CI 47277282840 success |
 | 5 | `services/game-catalog/` (first 40 of 48 by path order; + 4 coupled literals in `model/adminmodel.go`) | 40 | 1ef013b | CJK zero in edited files (7 exempt lines registered above); gofmt/vet clean; game-catalog `-race` green; upstream stubs in content-service/api-gateway synced; CI 47282878528 success |
+| 6 | `services/game-catalog/` rest (model/ 7 files + `utils/auth.go`) | 8 | PENDING | — |

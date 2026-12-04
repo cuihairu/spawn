@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// 平台角色（GP-103 最小权限模型，见 docs/zh/architecture/courier-integration-design.md §4）。
-// player 为缺省：无角色绑定的平台账号按 player 处理。
+// Platform roles (GP-103 least-privilege model, see docs/zh/architecture/courier-integration-design.md §4).
+// player is the default: platform accounts without a role binding are treated as player.
 const (
 	RolePlatformAdmin = "platform_admin"
 	RoleOperator      = "operator"
@@ -19,7 +19,7 @@ const (
 	RolePlayer        = "player"
 )
 
-// 合作方/归属/提审状态。
+// Partner/ownership/review-submission statuses.
 const (
 	PartnerActive    = "active"
 	PartnerSuspended = "suspended"
@@ -38,8 +38,9 @@ const (
 	VersionStatusPublished = "published"
 	VersionStatusRevoked   = "revoked"
 
-	// 区服状态（GP-201）：open 可进/可充值，maintenance 维护中，closed 下线
-	// （玩家侧隐藏，仅合作方后台可见，保留充值对账记录）。
+	// Server statuses (GP-201): open = joinable/rechargeable, maintenance = under
+	// maintenance, closed = offline (hidden on the player side, visible only in the
+	// partner console, recharge reconciliation records kept).
 	ServerStatusOpen        = "open"
 	ServerStatusMaintenance = "maintenance"
 	ServerStatusClosed      = "closed"
@@ -54,17 +55,17 @@ var (
 	ErrServerNotFound       = errors.New("server not found")
 	ErrReservationNotFound  = errors.New("reservation not found")
 
-	// GP-401 玩家长评（UserReview 区别于提审 GameReview）
+	// GP-401 player reviews (UserReview, distinct from submission GameReview)
 	ErrUserReviewNotFound   = errors.New("user review not found")
 	ErrUserReviewExists     = errors.New("user review already exists")
 	ErrReviewReportNotFound = errors.New("review report not found")
 
-	// GP-403 单层渠道推广（F22）：渠道标识与推广点击
+	// GP-403 single-level channel promotion (F22): channel identifiers and promo clicks
 	ErrPromoChannelNotFound = errors.New("promo channel not found")
 	ErrPromoClickNotFound   = errors.New("promo click not found")
 )
 
-// Partner 合作方主体（F11）：先最小化人工审核，在线签约后续再考虑。
+// Partner partner entity (F11): minimal manual review first; online contracting may come later.
 type Partner struct {
 	Id           int64  `json:"id"`
 	Name         string `json:"name"`
@@ -73,8 +74,8 @@ type Partner struct {
 	CreatedAt    string `json:"created_at"`
 }
 
-// RoleBinding 平台账号角色绑定（user-service 账号 id → 平台角色）。
-// partner 角色额外绑定所属合作方主体（partner_id），用于按合作方限制访问。
+// RoleBinding platform account role binding (user-service account id → platform role).
+// The partner role additionally binds the owning partner entity (partner_id) to scope access by partner.
 type RoleBinding struct {
 	UserId    int64  `json:"user_id"`
 	Role      string `json:"role"`
@@ -82,7 +83,7 @@ type RoleBinding struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// GameOwnership 游戏归属与授权记录：partner 只达自有游戏。
+// GameOwnership game ownership and grant record: partners only reach their own games.
 type GameOwnership struct {
 	GameId    string `json:"game_id"`
 	PartnerId int64  `json:"partner_id"`
@@ -91,7 +92,7 @@ type GameOwnership struct {
 	Status    string `json:"status"`
 }
 
-// GameReview 提审记录（资料/版本共用，version_id 空为资料提审）。
+// GameReview review submission record (shared by profile/version; empty version_id means a profile submission).
 type GameReview struct {
 	Id           int64  `json:"id"`
 	GameId       string `json:"game_id"`
@@ -104,8 +105,8 @@ type GameReview struct {
 	ReviewedAt   string `json:"reviewed_at"`
 }
 
-// GameVersion 游戏版本/渠道包记录（GP-104）：包名、versionCode、签名指纹、
-// 大小、哈希、存储地址；version 字段兼任 versionName 展示名。
+// GameVersion game version / channel package record (GP-104): package name, versionCode, signing
+// fingerprint, size, hash, storage URL; the version field doubles as the versionName display name.
 type GameVersion struct {
 	Id              string `json:"id"`
 	GameId          string `json:"game_id"`
@@ -122,8 +123,8 @@ type GameVersion struct {
 	CreatedAt       string `json:"created_at"`
 }
 
-// GameServer 游戏区服（GP-201 区服目录）：合作方维护，玩家公开读开放区服；
-// 同时作为充值目标（充值按 game_id + server_id 定位区服）。
+// GameServer game server (GP-201 server catalog): maintained by partners; players publicly read
+// open servers; also serves as the recharge target (recharge locates a server by game_id + server_id).
 type GameServer struct {
 	Id     int64  `json:"id"`
 	GameId string `json:"game_id"`
@@ -131,14 +132,14 @@ type GameServer struct {
 	Region string `json:"region"`
 	Status string `json:"status"`
 	Sort   int64  `json:"sort"`
-	// GP-306 开服计划：排期开服时间（RFC3339；空 = 未排期），开服表展示用。
+	// GP-306 server launch plan: scheduled open time (RFC3339; empty = unscheduled), used by the launch list display.
 	PlannedOpenAt string `json:"planned_open_at"`
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
 }
 
-// ServerReservation 开服预约（GP-306 F21）：UNIQUE(server_id,user_id) 幂等；
-// notified_at 置位后开服提醒不再重发（提醒只发一次）。
+// ServerReservation server launch reservation (GP-306 F21): UNIQUE(server_id,user_id) idempotency;
+// once notified_at is set the launch reminder is not resent (reminder sent only once).
 type ServerReservation struct {
 	Id         int64  `json:"id"`
 	GameId     string `json:"game_id"`
@@ -148,7 +149,7 @@ type ServerReservation struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-// AuditLog 操作审计（设计 §4：绑定/映射/能力变更均写审计）。
+// AuditLog operation audit (design §4: binding/mapping/capability changes are all audited).
 type AuditLog struct {
 	Id           int64  `json:"id"`
 	ActorId      int64  `json:"actor_id"`
@@ -162,7 +163,7 @@ type AuditLog struct {
 	CreatedAt    string `json:"created_at"`
 }
 
-// AdminStore 运营后台数据访问（MySQL/SQLite 双驱动）。
+// AdminStore ops admin data access (MySQL/SQLite dual driver).
 type AdminStore interface {
 	CreateAdminTables() error
 
@@ -188,22 +189,23 @@ type AdminStore interface {
 	GetVersion(id string) (*GameVersion, error)
 	ListVersionsByGame(gameId string) ([]*GameVersion, error)
 	SetVersionStatus(id, status, reason string) (*GameVersion, error)
-	// GP-104 发布/撤回：发布校验不覆盖低版本渠道包（version_code 低于已发布版本）。
+	// GP-104 publish/revoke: publishing rejects a channel package with a lower version_code than the published one.
 	PublishVersion(id string) (*GameVersion, error)
 	RevokeVersion(id string) (*GameVersion, error)
-	// GP-105 包体托管：上传后回填哈希/大小/托管地址；取当前已发布版本。
+	// GP-105 package hosting: after upload backfill hash/size/storage URL; fetch the currently published version.
 	UpdateVersionPackage(id, hash string, sizeBytes int64, storageUrl string) (*GameVersion, error)
 	GetLatestPublishedVersion(gameId string) (*GameVersion, error)
 
-	// GP-201 区服目录/充值目标：合作方维护，玩家公开读（隐藏 closed）。
+	// GP-201 server catalog / recharge target: maintained by partners, publicly readable by players (closed hidden).
 	CreateGameServer(gameId string, s *GameServer) (*GameServer, error)
 	GetGameServer(id int64) (*GameServer, error)
 	ListGameServers(gameId string, includeClosed bool) ([]*GameServer, error)
 	UpdateGameServer(s *GameServer) (*GameServer, error)
 
-	// GP-306 开服计划与预约：预约幂等（UNIQUE(server_id,user_id)）、取消幂等；
-	// 开服提醒只发一次（notified_at 置位），游戏维度去重人群供版本/活动通知；
-	// 排期到点由定时扫描自动开服（条件 UPDATE 幂等，不依赖合作方手动 PATCH）。
+	// GP-306 server launch plan and reservations: reservation idempotent (UNIQUE(server_id,user_id)),
+	// cancellation idempotent; launch reminder sent only once (notified_at set), per-game deduplicated
+	// audience for version/activity notifications; the scheduled scan auto-opens servers when due
+	// (conditional UPDATE, idempotent, no partner manual PATCH needed).
 	ReserveServer(r *ServerReservation) (*ServerReservation, bool, error)
 	ListScheduledServers(limit int) ([]*GameServer, error)
 	OpenServerIfDue(id int64, currentStatus, plannedOpenAt string) (bool, error)
@@ -214,22 +216,24 @@ type AdminStore interface {
 	ListUnnotifiedReservations(serverId int64) ([]*ServerReservation, error)
 	MarkReservationsNotified(serverId int64) error
 
-	// GP-401 游戏评价（F04）：评分覆盖式（一游戏一评分），长评一游戏一评
-	//（UNIQUE 幂等语义），举报一人一评一报，开发者回复官方单条。
+	// GP-401 game reviews (F04): rating upsert-style (one rating per game per user), one review
+	// per game per user (UNIQUE idempotency semantics), one report per reviewer per review,
+	// single official developer reply.
 	UpsertUserRating(gameId string, userId int64, rating int) error
 	GetRatingSummary(gameId string) (*RatingSummary, error)
 	GetUserRating(gameId string, userId int64) (int, error)
 	CreateUserReview(r *UserReview) (*UserReview, error)
 	GetUserReview(id int64) (*UserReview, error)
 	ListUserReviewsByGame(gameId string, limit, offset int, byVotes bool) ([]*UserReview, int, error)
-	// VoteReview 长评有用票（一人一评一票，幂等：已投票不改计数，仍返回
-	// 最新票数）；评价不存在/已移除/不属该游戏返回 ErrUserReviewNotFound。
+	// VoteReview helpful votes on reviews (one vote per user per review, idempotent: a repeat
+	// vote keeps the count and still returns the latest count); unknown/removed/off-game
+	// reviews return ErrUserReviewNotFound.
 	VoteReview(gameId string, reviewId, userId int64) (int64, error)
-	// UnvoteReview 取消有用票（未投过票幂等：删除 0 行，返回最新票数）。
+	// UnvoteReview removes a helpful vote (idempotent when not voted: deletes 0 rows, returns the latest count).
 	UnvoteReview(gameId string, reviewId, userId int64) (int64, error)
 	UpdateUserReview(id int64, content string) (*UserReview, error)
-	// DeleteUserReview 软删（deleted_at 置位，公开隐藏、内容保留）；
-	// RestoreUserReview 恢复被移除评价（返回是否命中已移除记录）。
+	// DeleteUserReview soft delete (deleted_at set, hidden publicly, content kept);
+	// RestoreUserReview restores a removed review (returns whether a removed record was hit).
 	DeleteUserReview(id int64) error
 	RestoreUserReview(id int64) (bool, error)
 	UpsertDevReply(id, by int64, content string) (*UserReview, error)
@@ -240,13 +244,13 @@ type AdminStore interface {
 	ResolvePendingReportsForReview(reviewId, handledBy int64) error
 	ListPendingReportersByReview(reviewId int64) ([]int64, error)
 
-	// GP-401 收藏游戏（F05）：收藏幂等；收藏人群为上线通知受众。
+	// GP-401 favorite games (F05): favoriting idempotent; the favorite audience is the launch notification audience.
 	AddFavorite(gameId string, userId int64) (*GameFavorite, bool, error)
 	RemoveFavorite(gameId string, userId int64) error
 	ListMyFavorites(userId int64, limit int) ([]*GameFavorite, error)
 	ListFavoriteUsersByGame(gameId string, limit int) ([]int64, error)
 
-	// GP-403 单层渠道推广（F22）：渠道登记、推广点击与归因计数。
+	// GP-403 single-level channel promotion (F22): channel registration, promo clicks, and attribution counts.
 	CreatePromoChannel(code, name string, windowHours int64) (*PromoChannel, error)
 	GetPromoChannel(id int64) (*PromoChannel, error)
 	GetPromoChannelByCode(code string) (*PromoChannel, error)
@@ -265,12 +269,12 @@ type AdminStore interface {
 
 var _ AdminStore = (*AdminModel)(nil)
 
-// AdminModel 运营后台模型；角色查询走主键，最小实现不设缓存。
+// AdminModel ops admin model; role lookups go by primary key, the minimal implementation keeps no cache.
 type AdminModel struct {
 	db *sql.DB
 }
 
-// NewAdminModel 创建运营后台模型。
+// NewAdminModel creates the ops admin model.
 func NewAdminModel(db *sql.DB) *AdminModel {
 	return &AdminModel{db: db}
 }
@@ -279,7 +283,7 @@ func nowUTC() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// CreateAdminTables 建运营后台五表（幂等）；先试 SQLite 方言再回落 MySQL。
+// CreateAdminTables creates the admin tables (idempotent); tries the SQLite dialect first, falls back to MySQL.
 func (m *AdminModel) CreateAdminTables() error {
 	tables := []struct{ sqlite, mysql string }{
 		{
@@ -413,7 +417,7 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-306 开服预约：UNIQUE(server_id,user_id) 幂等锚，重复预约返回既有行
+			// GP-306 server launch reservations: UNIQUE(server_id,user_id) idempotency anchor, duplicate reservations return the existing row
 			`CREATE TABLE IF NOT EXISTS server_reservations (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				game_id VARCHAR(64) NOT NULL,
@@ -435,7 +439,7 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-401 玩家评分（F04）：1-5 星，一游戏一评分（复合主键覆盖式）
+			// GP-401 player ratings (F04): 1-5 stars, one rating per game per user (composite-key upsert)
 			`CREATE TABLE IF NOT EXISTS game_ratings (
 				game_id VARCHAR(64) NOT NULL,
 				user_id INTEGER NOT NULL,
@@ -453,8 +457,8 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-401 玩家长评（F04）：一游戏一评（UNIQUE 409 幂等语义），
-			// 开发者回复单条挂列（官方回复覆盖式更新）
+			// GP-401 player reviews (F04): one review per game per user (UNIQUE 409 idempotency semantics),
+			// single developer reply in a column (official reply upsert-style)
 			`CREATE TABLE IF NOT EXISTS game_user_reviews (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				game_id VARCHAR(64) NOT NULL,
@@ -484,7 +488,7 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-401 评价举报（F04）：UNIQUE(reporter_id,review_id) 一人一评一报
+			// GP-401 review reports (F04): UNIQUE(reporter_id,review_id), one report per reviewer per review
 			`CREATE TABLE IF NOT EXISTS review_reports (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				review_id INTEGER NOT NULL,
@@ -512,7 +516,7 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-401 收藏游戏（F05）：复合主键幂等；收藏人群为上线通知受众
+			// GP-401 favorite games (F05): composite primary key idempotency; favorite audience is the launch notification audience
 			`CREATE TABLE IF NOT EXISTS game_favorites (
 				game_id VARCHAR(64) NOT NULL,
 				user_id INTEGER NOT NULL,
@@ -528,9 +532,10 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-401 长评有用票（F04）：一人一评一票（复合主键幂等，无票数
-			// 冗余列——计数按本表 COUNT 派生，天然无漂移；按票数排序用
-			// 相关子查询）。长评软删后其票保留（恢复评价即还原计数）。
+			// GP-401 review helpful votes (F04): one vote per user per review (composite primary key
+			// idempotency, no redundant vote-count column — counts are derived from a COUNT on this
+			// table, drift-free by construction; vote-count sorting uses a correlated subquery).
+			// Votes survive a review soft delete (restoring the review restores the count).
 			`CREATE TABLE IF NOT EXISTS review_votes (
 				review_id INTEGER NOT NULL,
 				user_id INTEGER NOT NULL,
@@ -546,9 +551,9 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-403 推广渠道（F22）：单层渠道（无 parent_id，多级代理不进首版），
-			// code 为渠道标识（推广链接 ?channel=<code>），归因窗口小时数，
-			// status active/disabled，disabled 链接不再计点击与归因
+			// GP-403 promo channels (F22): single-level channels (no parent_id, multi-level agents out
+			// of scope for v1), code is the channel identifier (promo link ?channel=<code>), attribution
+			// window in hours, status active/disabled; disabled links stop counting clicks and attribution
 			`CREATE TABLE IF NOT EXISTS promo_channels (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				code VARCHAR(64) NOT NULL,
@@ -571,8 +576,9 @@ func (m *AdminModel) CreateAdminTables() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		},
 		{
-			// GP-403 推广点击（F22）：点击即落一条（归因窗口结算凭据），
-			// click_id 唯一供注册回调携带；渠道包追踪：每次下载也记一条 channel 字段
+			// GP-403 promo clicks (F22): every click lands one row (attribution-window settlement
+			// evidence); click_id is unique and carried by the register callback; channel package
+			// tracking: every download also records one row with the channel field
 			`CREATE TABLE IF NOT EXISTS promo_clicks (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				click_id VARCHAR(64) NOT NULL,
@@ -628,29 +634,30 @@ func (m *AdminModel) CreateAdminTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return fmt.Errorf("创建运营后台表失败（尝试了 SQLite 和 MySQL 格式）: %w", err2)
+				return fmt.Errorf("failed to create admin tables (tried both SQLite and MySQL forms): %w", err2)
 			}
 		}
 	}
-	// 既有库的 game_versions 无 GP-104 渠道包列：幂等补齐（SQLite PRAGMA → MySQL SHOW COLUMNS）。
+	// Existing databases lack the GP-104 channel package columns on game_versions: backfill idempotently (SQLite PRAGMA → MySQL SHOW COLUMNS).
 	if err := m.migrateVersionColumns(); err != nil {
 		return err
 	}
-	// GP-306 开服计划列：存量 game_servers 表补 planned_open_at（幂等）
+	// GP-306 launch plan column: backfill planned_open_at on existing game_servers tables (idempotent)
 	if err := m.migrateServerColumns(); err != nil {
 		return err
 	}
-	// GP-401 软删列：存量 game_user_reviews 表补 deleted_at（幂等）
+	// GP-401 soft-delete column: backfill deleted_at on existing game_user_reviews tables (idempotent)
 	return m.migrateUserReviewColumns()
 }
 
-// serverMigrateColumns 存量 game_servers 表待补列（迁移与定义共用，顺序无关）。
+// serverMigrateColumns columns to backfill on existing game_servers tables (shared by migration and definition, order-independent).
 var serverMigrateColumns = []struct{ name, ddl string }{
 	{name: "planned_open_at", ddl: "VARCHAR(32) NOT NULL DEFAULT ''"},
 }
 
-// migrateServerColumns 为存量 game_servers 表补齐 GP-306 列（幂等，缺列才
-// ALTER；SQLite PRAGMA 枚举 / MySQL SHOW COLUMNS，无法枚举时跳过不阻断）。
+// migrateServerColumns backfills GP-306 columns on existing game_servers tables (idempotent,
+// ALTER only when missing; enumerated via SQLite PRAGMA / MySQL SHOW COLUMNS, skipped without
+// blocking when enumeration is unavailable).
 func (m *AdminModel) migrateServerColumns() error {
 	existing := map[string]bool{}
 	if rows, err := m.db.Query(`PRAGMA table_info(game_servers)`); err == nil {
@@ -665,10 +672,10 @@ func (m *AdminModel) migrateServerColumns() error {
 		}
 		rows.Close()
 	} else {
-		// MySQL：SHOW COLUMNS
+		// MySQL: SHOW COLUMNS
 		rows, err2 := m.db.Query(`SHOW COLUMNS FROM game_servers`)
 		if err2 != nil {
-			return nil // 无法枚举列信息时跳过迁移（不阻断启动）
+			return nil // skip migration when column info cannot be enumerated (does not block startup)
 		}
 		for rows.Next() {
 			var field, ctype, nullb, key, extra string
@@ -685,18 +692,19 @@ func (m *AdminModel) migrateServerColumns() error {
 		}
 		if _, err := m.db.Exec(
 			`ALTER TABLE game_servers ADD COLUMN ` + c.name + ` ` + c.ddl); err != nil {
-			// 列已存在（并发建表）或方言差异：忽略该列，不阻断
+			// column already exists (concurrent creation) or dialect difference: ignore it, do not block
 			continue
 		}
 	}
 	return nil
 }
 
-// columnDef 待补列定义（列名 + 双方言同形 DDL）。
+// columnDef column-to-backfill definition (name + same-shaped DDL for both dialects).
 type columnDef struct{ name, ddl string }
 
-// addMissingColumns 为存量表补齐缺列（幂等，缺列才 ALTER；SQLite PRAGMA
-// table_info → MySQL SHOW COLUMNS 枚举，无法枚举时跳过不阻断启动）。
+// addMissingColumns backfills missing columns on an existing table (idempotent, ALTER only when
+// missing; enumerated via SQLite PRAGMA table_info → MySQL SHOW COLUMNS, skipped without
+// blocking startup when enumeration is unavailable).
 func (m *AdminModel) addMissingColumns(table string, cols []columnDef) error {
 	existing := map[string]bool{}
 	if rows, err := m.db.Query(`PRAGMA table_info(` + table + `)`); err == nil {
@@ -713,7 +721,7 @@ func (m *AdminModel) addMissingColumns(table string, cols []columnDef) error {
 	} else {
 		rows, err2 := m.db.Query(`SHOW COLUMNS FROM ` + table)
 		if err2 != nil {
-			return nil // 无法枚举列信息时跳过迁移（不阻断启动）
+			return nil // skip migration when column info cannot be enumerated (does not block startup)
 		}
 		for rows.Next() {
 			var field, ctype, nullb, key, extra string
@@ -730,25 +738,25 @@ func (m *AdminModel) addMissingColumns(table string, cols []columnDef) error {
 		}
 		if _, err := m.db.Exec(
 			`ALTER TABLE ` + table + ` ADD COLUMN ` + c.name + ` ` + c.ddl); err != nil {
-			// 列已存在（并发建表）或方言差异：忽略该列，不阻断
+			// column already exists (concurrent creation) or dialect difference: ignore it, do not block
 			continue
 		}
 	}
 	return nil
 }
 
-// userReviewMigrateColumns 存量 game_user_reviews 待补列（GP-401 软删）。
+// userReviewMigrateColumns columns to backfill on existing game_user_reviews (GP-401 soft delete).
 var userReviewMigrateColumns = []columnDef{
 	{"deleted_at", "VARCHAR(32) NOT NULL DEFAULT ''"},
 }
 
-// migrateUserReviewColumns 为存量 game_user_reviews 表补齐 GP-401 软删列
-// （幂等，缺列才 ALTER）。
+// migrateUserReviewColumns backfills the GP-401 soft-delete column on existing game_user_reviews
+// tables (idempotent, ALTER only when missing).
 func (m *AdminModel) migrateUserReviewColumns() error {
 	return m.addMissingColumns("game_user_reviews", userReviewMigrateColumns)
 }
 
-// versionColumns 渠道包列（迁移与扫描共用定义，顺序即 SELECT 尾列）。
+// versionColumns channel package columns (definition shared by migration and scan; order matches the trailing SELECT columns).
 var versionColumns = []struct{ name, ddl string }{
 	{"package_name", "VARCHAR(128) NOT NULL DEFAULT ''"},
 	{"version_code", "INTEGER NOT NULL DEFAULT 0"},
@@ -758,7 +766,7 @@ var versionColumns = []struct{ name, ddl string }{
 	{"storage_url", "VARCHAR(512) NOT NULL DEFAULT ''"},
 }
 
-// migrateVersionColumns 为存量 game_versions 表补齐 GP-104 列（幂等，缺列才 ALTER）。
+// migrateVersionColumns backfills GP-104 columns on existing game_versions tables (idempotent, ALTER only when missing).
 func (m *AdminModel) migrateVersionColumns() error {
 	existing := map[string]bool{}
 	if rows, err := m.db.Query(`PRAGMA table_info(game_versions)`); err == nil {
@@ -773,10 +781,10 @@ func (m *AdminModel) migrateVersionColumns() error {
 		}
 		rows.Close()
 	} else {
-		// MySQL：SHOW COLUMNS
+		// MySQL: SHOW COLUMNS
 		rows, err2 := m.db.Query(`SHOW COLUMNS FROM game_versions`)
 		if err2 != nil {
-			return nil // 无法枚举列信息时跳过迁移（不阻断启动）
+			return nil // skip migration when column info cannot be enumerated (does not block startup)
 		}
 		for rows.Next() {
 			var field, ctype, nullb, key, extra string
@@ -797,22 +805,22 @@ func (m *AdminModel) migrateVersionColumns() error {
 		}
 		if _, err := m.db.Exec(
 			`ALTER TABLE game_versions ADD COLUMN ` + c.name + ` ` + ddl); err != nil {
-			// 列已存在（并发建表）或方言差异：忽略该列，不阻断
+			// column already exists (concurrent creation) or dialect difference: ignore it, do not block
 			continue
 		}
 	}
 	return nil
 }
 
-// ---- 角色 ----
+// ---- roles ----
 
-// GetRole 查账号角色；未绑定返回 player（缺省角色，不报错）。
+// GetRole looks up an account role; returns player when unbound (default role, no error).
 func (m *AdminModel) GetRole(userId int64) (string, error) {
 	role, _, err := m.GetRoleWithPartner(userId)
 	return role, err
 }
 
-// GetRoleWithPartner 查角色与所属合作方（partner_id；非 partner 角色为 0）。
+// GetRoleWithPartner looks up the role and owning partner (partner_id; 0 for non-partner roles).
 func (m *AdminModel) GetRoleWithPartner(userId int64) (string, int64, error) {
 	var role string
 	var partnerID int64
@@ -823,7 +831,7 @@ func (m *AdminModel) GetRoleWithPartner(userId int64) (string, int64, error) {
 		return RolePlayer, 0, nil
 	}
 	if err != nil {
-		return "", 0, fmt.Errorf("查询角色失败: %w", err)
+		return "", 0, fmt.Errorf("failed to query role: %w", err)
 	}
 	if !validRole(role) {
 		return RolePlayer, 0, nil
@@ -831,10 +839,10 @@ func (m *AdminModel) GetRoleWithPartner(userId int64) (string, int64, error) {
 	return role, partnerID, nil
 }
 
-// SetRole 绑定/更新账号角色（upsert；partnerId 仅 partner 角色使用）。
+// SetRole binds/updates an account role (upsert; partnerId used only for the partner role).
 func (m *AdminModel) SetRole(userId int64, role string, partnerId int64) error {
 	if !validRole(role) {
-		return fmt.Errorf("非法角色: %s", role)
+		return fmt.Errorf("invalid role: %s", role)
 	}
 	if role != RolePartner {
 		partnerId = 0
@@ -844,11 +852,11 @@ func (m *AdminModel) SetRole(userId int64, role string, partnerId int64) error {
 		 ON DUPLICATE KEY UPDATE role = VALUES(role), partner_id = VALUES(partner_id),
 			updated_at = VALUES(updated_at)`,
 		userId, role, partnerId, nowUTC()); err != nil {
-		// SQLite 无 ON DUPLICATE KEY，回落 INSERT OR REPLACE
+		// SQLite has no ON DUPLICATE KEY, fall back to INSERT OR REPLACE
 		if _, err2 := m.db.Exec(
 			`INSERT OR REPLACE INTO platform_roles (user_id, role, partner_id, updated_at) VALUES (?, ?, ?, ?)`,
 			userId, role, partnerId, nowUTC()); err2 != nil {
-			return fmt.Errorf("写入角色失败: %w", err2)
+			return fmt.Errorf("failed to write role binding: %w", err2)
 		}
 	}
 	return nil
@@ -862,22 +870,22 @@ func validRole(role string) bool {
 	return false
 }
 
-// ---- 合作方 ----
+// ---- partners ----
 
 func (m *AdminModel) CreatePartner(name, contactEmail string) (*Partner, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, errors.New("合作方名称不能为空")
+		return nil, errors.New("partner name is required")
 	}
 	res, err := m.db.Exec(
 		`INSERT INTO partners (name, contact_email, status, created_at) VALUES (?, ?, ?, ?)`,
 		name, strings.TrimSpace(contactEmail), PartnerActive, nowUTC())
 	if err != nil {
-		return nil, fmt.Errorf("创建合作方失败: %w", err)
+		return nil, fmt.Errorf("failed to create partner: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("读取合作方 id 失败: %w", err)
+		return nil, fmt.Errorf("failed to read partner id: %w", err)
 	}
 	return m.GetPartner(id)
 }
@@ -891,7 +899,7 @@ func (m *AdminModel) GetPartner(id int64) (*Partner, error) {
 		return nil, ErrPartnerNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询合作方失败: %w", err)
+		return nil, fmt.Errorf("failed to query partner: %w", err)
 	}
 	return p, nil
 }
@@ -899,14 +907,14 @@ func (m *AdminModel) GetPartner(id int64) (*Partner, error) {
 func (m *AdminModel) ListPartners() ([]*Partner, error) {
 	rows, err := m.db.Query(`SELECT id, name, contact_email, status, created_at FROM partners ORDER BY id`)
 	if err != nil {
-		return nil, fmt.Errorf("查询合作方列表失败: %w", err)
+		return nil, fmt.Errorf("failed to list partners: %w", err)
 	}
 	defer rows.Close()
 	var partners []*Partner
 	for rows.Next() {
 		p := &Partner{}
 		if err := rows.Scan(&p.Id, &p.Name, &p.ContactEmail, &p.Status, &p.CreatedAt); err != nil {
-			return nil, fmt.Errorf("读取合作方行失败: %w", err)
+			return nil, fmt.Errorf("failed to scan partner row: %w", err)
 		}
 		partners = append(partners, p)
 	}
@@ -915,20 +923,20 @@ func (m *AdminModel) ListPartners() ([]*Partner, error) {
 
 func (m *AdminModel) SetPartnerStatus(id int64, status string) (*Partner, error) {
 	if status != PartnerActive && status != PartnerSuspended {
-		return nil, errors.New("非法合作方状态")
+		return nil, errors.New("invalid partner status")
 	}
 	if _, err := m.db.Exec(`UPDATE partners SET status = ? WHERE id = ?`, status, id); err != nil {
-		return nil, fmt.Errorf("更新合作方状态失败: %w", err)
+		return nil, fmt.Errorf("failed to update partner status: %w", err)
 	}
 	return m.GetPartner(id)
 }
 
-// ---- 游戏归属 ----
+// ---- game ownership ----
 
-// AssignOwnership 指派/更新游戏归属（upsert，覆盖旧记录；变更历史走审计日志）。
+// AssignOwnership assigns/updates game ownership (upsert, overwrites the old record; history goes to the audit log).
 func (m *AdminModel) AssignOwnership(gameId string, partnerId, grantedBy int64) (*GameOwnership, error) {
 	if strings.TrimSpace(gameId) == "" {
-		return nil, errors.New("游戏 id 不能为空")
+		return nil, errors.New("game id is required")
 	}
 	if _, err := m.db.Exec(
 		`INSERT INTO game_ownership (game_id, partner_id, granted_by, granted_at, status)
@@ -940,7 +948,7 @@ func (m *AdminModel) AssignOwnership(gameId string, partnerId, grantedBy int64) 
 			`INSERT OR REPLACE INTO game_ownership (game_id, partner_id, granted_by, granted_at, status)
 			 VALUES (?, ?, ?, ?, ?)`,
 			gameId, partnerId, grantedBy, nowUTC(), OwnershipActive); err2 != nil {
-			return nil, fmt.Errorf("写入游戏归属失败: %w", err2)
+			return nil, fmt.Errorf("failed to write game ownership: %w", err2)
 		}
 	}
 	return m.GetOwnership(gameId)
@@ -955,7 +963,7 @@ func (m *AdminModel) GetOwnership(gameId string) (*GameOwnership, error) {
 		return nil, ErrOwnershipMissing
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询游戏归属失败: %w", err)
+		return nil, fmt.Errorf("failed to query game ownership: %w", err)
 	}
 	return o, nil
 }
@@ -965,35 +973,36 @@ func (m *AdminModel) ListGamesByPartner(partnerId int64) ([]string, error) {
 		`SELECT game_id FROM game_ownership WHERE partner_id = ? AND status = ? ORDER BY game_id`,
 		partnerId, OwnershipActive)
 	if err != nil {
-		return nil, fmt.Errorf("查询合作方游戏失败: %w", err)
+		return nil, fmt.Errorf("failed to list partner games: %w", err)
 	}
 	defer rows.Close()
 	ids := []string{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("读取合作方游戏行失败: %w", err)
+			return nil, fmt.Errorf("failed to scan partner game row: %w", err)
 		}
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
 }
 
-// ---- 提审 ----
+// ---- review submissions ----
 
-// SubmitReview 登记一条提审（资料 version_id 为空；版本带 version_id）。
-// 不做状态前置校验，由 logic 层约束（同游戏重复提审由 logic 先驳回未决记录）。
+// SubmitReview records a review submission (profile submissions have empty version_id; version
+// submissions carry version_id). No pre-state validation here, the logic layer enforces it
+// (duplicate submissions for the same game are rejected by the logic layer first).
 func (m *AdminModel) SubmitReview(gameId, versionId string, submittedBy int64) (*GameReview, error) {
 	res, err := m.db.Exec(
 		`INSERT INTO game_reviews (game_id, version_id, submitted_by, submitted_at, status)
 		 VALUES (?, ?, ?, ?, ?)`,
 		gameId, versionId, submittedBy, nowUTC(), ReviewPending)
 	if err != nil {
-		return nil, fmt.Errorf("登记提审失败: %w", err)
+		return nil, fmt.Errorf("failed to submit review: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("读取提审 id 失败: %w", err)
+		return nil, fmt.Errorf("failed to read review id: %w", err)
 	}
 	return m.GetReview(id)
 }
@@ -1009,25 +1018,25 @@ func (m *AdminModel) GetReview(id int64) (*GameReview, error) {
 		return nil, ErrReviewNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询提审失败: %w", err)
+		return nil, fmt.Errorf("failed to query review: %w", err)
 	}
 	return r, nil
 }
 
-// DecideReview 审核决定：decision 取 approve/reject，reject 必须带原因（logic 层校验）。
+// DecideReview records a review decision: decision is approve/reject; reject must carry a reason (validated in the logic layer).
 func (m *AdminModel) DecideReview(id, reviewerId int64, decision, reason string) (*GameReview, error) {
 	if decision != ReviewApprove && decision != ReviewReject {
-		return nil, errors.New("非法审核决定")
+		return nil, errors.New("invalid review decision")
 	}
 	res, err := m.db.Exec(
 		`UPDATE game_reviews SET status = ?, reviewer_id = ?, review_reason = ?, reviewed_at = ?
 		 WHERE id = ? AND status = ?`,
 		decision, reviewerId, reason, nowUTC(), id, ReviewPending)
 	if err != nil {
-		return nil, fmt.Errorf("更新提审失败: %w", err)
+		return nil, fmt.Errorf("failed to update review: %w", err)
 	}
 	if affected, err := res.RowsAffected(); err == nil && affected == 0 {
-		// 未决记录不存在：区分 404 与已审结
+		// pending record not found: distinguish 404 from already decided
 		if _, err2 := m.GetReview(id); err2 != nil {
 			return nil, err2
 		}
@@ -1044,13 +1053,13 @@ func (m *AdminModel) ListReviews(status string, limit, offset int) ([]*GameRevie
 	}
 	var total int
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM game_reviews`+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计提审失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to count reviews: %w", err)
 	}
 	query := `SELECT id, game_id, version_id, submitted_by, submitted_at, status, reviewer_id, review_reason, reviewed_at
 		FROM game_reviews` + where + ` ORDER BY id DESC LIMIT ? OFFSET ?`
 	rows, err := m.db.Query(query, append(args, limit, offset)...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询提审列表失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to list reviews: %w", err)
 	}
 	defer rows.Close()
 	reviews := []*GameReview{}
@@ -1058,21 +1067,21 @@ func (m *AdminModel) ListReviews(status string, limit, offset int) ([]*GameRevie
 		r := &GameReview{}
 		if err := rows.Scan(&r.Id, &r.GameId, &r.VersionId, &r.SubmittedBy, &r.SubmittedAt, &r.Status,
 			&r.ReviewerId, &r.ReviewReason, &r.ReviewedAt); err != nil {
-			return nil, 0, fmt.Errorf("读取提审行失败: %w", err)
+			return nil, 0, fmt.Errorf("failed to scan review row: %w", err)
 		}
 		reviews = append(reviews, r)
 	}
 	return reviews, total, rows.Err()
 }
 
-// ---- 版本 ----
+// ---- versions ----
 
 const versionSelectColumns = `id, game_id, version, changelog, package_name, version_code, sign_fingerprint, size_bytes, hash, storage_url, status, review_reason, created_at`
 
-// CreateVersion 新建版本（draft）；渠道包字段随 GP-104 一并记录。
+// CreateVersion creates a new version (draft); channel package fields are recorded along with GP-104.
 func (m *AdminModel) CreateVersion(v *GameVersion) (*GameVersion, error) {
 	if v == nil || strings.TrimSpace(v.GameId) == "" || strings.TrimSpace(v.Version) == "" {
-		return nil, errors.New("游戏 id 与版本号不能为空")
+		return nil, errors.New("game id and version are required")
 	}
 	v.Id = fmt.Sprintf("ver-%s", uuid.NewString())
 	v.Version = strings.TrimSpace(v.Version)
@@ -1084,7 +1093,7 @@ func (m *AdminModel) CreateVersion(v *GameVersion) (*GameVersion, error) {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
 		v.Id, v.GameId, v.Version, v.Changelog, v.PackageName, v.VersionCode,
 		v.SignFingerprint, v.SizeBytes, v.Hash, v.StorageUrl, v.Status, v.CreatedAt); err != nil {
-		return nil, fmt.Errorf("创建版本失败: %w", err)
+		return nil, fmt.Errorf("failed to create version: %w", err)
 	}
 	return v, nil
 }
@@ -1099,7 +1108,7 @@ func (m *AdminModel) GetVersion(id string) (*GameVersion, error) {
 		return nil, ErrVersionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询版本失败: %w", err)
+		return nil, fmt.Errorf("failed to query version: %w", err)
 	}
 	return v, nil
 }
@@ -1108,7 +1117,7 @@ func (m *AdminModel) ListVersionsByGame(gameId string) ([]*GameVersion, error) {
 	rows, err := m.db.Query(
 		`SELECT `+versionSelectColumns+` FROM game_versions WHERE game_id = ? ORDER BY id`, gameId)
 	if err != nil {
-		return nil, fmt.Errorf("查询版本列表失败: %w", err)
+		return nil, fmt.Errorf("failed to list versions: %w", err)
 	}
 	defer rows.Close()
 	versions := []*GameVersion{}
@@ -1116,7 +1125,7 @@ func (m *AdminModel) ListVersionsByGame(gameId string) ([]*GameVersion, error) {
 		v := &GameVersion{}
 		if err := rows.Scan(&v.Id, &v.GameId, &v.Version, &v.Changelog, &v.PackageName, &v.VersionCode,
 			&v.SignFingerprint, &v.SizeBytes, &v.Hash, &v.StorageUrl, &v.Status, &v.ReviewReason, &v.CreatedAt); err != nil {
-			return nil, fmt.Errorf("读取版本行失败: %w", err)
+			return nil, fmt.Errorf("failed to scan version row: %w", err)
 		}
 		versions = append(versions, v)
 	}
@@ -1127,17 +1136,18 @@ func (m *AdminModel) SetVersionStatus(id, status, reason string) (*GameVersion, 
 	switch status {
 	case VersionStatusDraft, VersionStatusPending, VersionStatusApproved, VersionStatusRejected, VersionStatusPublished, VersionStatusRevoked:
 	default:
-		return nil, errors.New("非法版本状态")
+		return nil, errors.New("invalid version status")
 	}
 	if _, err := m.db.Exec(
 		`UPDATE game_versions SET status = ?, review_reason = ? WHERE id = ?`, status, reason, id); err != nil {
-		return nil, fmt.Errorf("更新版本状态失败: %w", err)
+		return nil, fmt.Errorf("failed to update version status: %w", err)
 	}
 	return m.GetVersion(id)
 }
 
-// PublishVersion 发布渠道包：仅已过审版本可发布；version_code 低于当前已发布
-// 版本时拒绝（避免低版本包覆盖已发布更新，F07）。version_code 为 0 时跳过比较。
+// PublishVersion publishes a channel package: only approved versions can be published; rejected
+// when version_code is lower than the currently published version (prevents a lower-version
+// package overwriting a published update, F07). Comparison is skipped when version_code is 0.
 func (m *AdminModel) PublishVersion(id string) (*GameVersion, error) {
 	v, err := m.GetVersion(id)
 	if err != nil {
@@ -1155,13 +1165,13 @@ func (m *AdminModel) PublishVersion(id string) (*GameVersion, error) {
 			return nil, errors.New("cannot publish a package version lower than the currently published version")
 		}
 		if err != nil && err != sql.ErrNoRows {
-			return nil, fmt.Errorf("查询已发布版本失败: %w", err)
+			return nil, fmt.Errorf("failed to query published version: %w", err)
 		}
 	}
 	return m.SetVersionStatus(id, VersionStatusPublished, "")
 }
 
-// RevokeVersion 撤回渠道包：仅已发布版本可撤回。
+// RevokeVersion revokes a channel package: only published versions can be revoked.
 func (m *AdminModel) RevokeVersion(id string) (*GameVersion, error) {
 	v, err := m.GetVersion(id)
 	if err != nil {
@@ -1173,9 +1183,10 @@ func (m *AdminModel) RevokeVersion(id string) (*GameVersion, error) {
 	return m.SetVersionStatus(id, VersionStatusRevoked, "")
 }
 
-// UpdateVersionPackage 回填包体指纹（GP-105）：合作方上传平台托管包体后，
-// 更新哈希/大小/托管地址。仅 draft/pending/rejected 允许换包；approved/
-// published/revoked 禁止（审核与发布后不得掉包，与 GP-104 防回退同一原则）。
+// UpdateVersionPackage backfills the package fingerprint (GP-105): after a partner uploads a
+// platform-hosted package, update hash/size/storage URL. Package swap is allowed only for
+// draft/pending/rejected; forbidden for approved/published/revoked (no package swap after review
+// and publish, same principle as the GP-104 anti-rollback guard).
 func (m *AdminModel) UpdateVersionPackage(id, hash string, sizeBytes int64, storageUrl string) (*GameVersion, error) {
 	v, err := m.GetVersion(id)
 	if err != nil {
@@ -1189,13 +1200,14 @@ func (m *AdminModel) UpdateVersionPackage(id, hash string, sizeBytes int64, stor
 	if _, err := m.db.Exec(
 		`UPDATE game_versions SET hash = ?, size_bytes = ?, storage_url = ? WHERE id = ?`,
 		hash, sizeBytes, storageUrl, id); err != nil {
-		return nil, fmt.Errorf("更新版本包体失败: %w", err)
+		return nil, fmt.Errorf("failed to update version package: %w", err)
 	}
 	return m.GetVersion(id)
 }
 
-// GetLatestPublishedVersion 取游戏当前已发布版本（GP-105 受控下载定位）：
-// 按 version_code 降序、created_at 兜底；无已发布版本返回 ErrVersionNotFound。
+// GetLatestPublishedVersion fetches the game's currently published version (GP-105 controlled
+// download resolution): ordered by version_code desc with created_at as tiebreaker; returns
+// ErrVersionNotFound when no published version exists.
 func (m *AdminModel) GetLatestPublishedVersion(gameId string) (*GameVersion, error) {
 	v := &GameVersion{}
 	err := m.db.QueryRow(
@@ -1209,14 +1221,14 @@ func (m *AdminModel) GetLatestPublishedVersion(gameId string) (*GameVersion, err
 		return nil, ErrVersionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询已发布版本失败: %w", err)
+		return nil, fmt.Errorf("failed to query published version: %w", err)
 	}
 	return v, nil
 }
 
-// ---- 审计 ----
+// ---- audit ----
 
-// WriteAudit 追加审计记录；审计写失败只记日志语义由调用方决定（本层返回错误）。
+// WriteAudit appends an audit record; whether an audit write failure is only logged is the caller's decision (this layer returns the error).
 func (m *AdminModel) WriteAudit(entry *AuditLog) error {
 	if entry == nil {
 		return errors.New("audit entry required")
@@ -1226,7 +1238,7 @@ func (m *AdminModel) WriteAudit(entry *AuditLog) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.ActorId, entry.ActorRole, entry.Action, entry.ResourceType, entry.ResourceId,
 		entry.BeforeJson, entry.AfterJson, entry.Ip, nowUTC()); err != nil {
-		return fmt.Errorf("写入审计失败: %w", err)
+		return fmt.Errorf("failed to write audit log: %w", err)
 	}
 	return nil
 }
@@ -1239,14 +1251,14 @@ func (m *AdminModel) ListAuditLogs(resourceType string, limit, offset int) ([]*A
 	}
 	var total int
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM audit_logs`+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计审计失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to count audit logs: %w", err)
 	}
 	rows, err := m.db.Query(
 		`SELECT id, actor_id, actor_role, action, resource_type, resource_id, before_json, after_json, ip, created_at
 		 FROM audit_logs`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`,
 		append(args, limit, offset)...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询审计列表失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to list audit logs: %w", err)
 	}
 	defer rows.Close()
 	logs := []*AuditLog{}
@@ -1254,7 +1266,7 @@ func (m *AdminModel) ListAuditLogs(resourceType string, limit, offset int) ([]*A
 		l := &AuditLog{}
 		if err := rows.Scan(&l.Id, &l.ActorId, &l.ActorRole, &l.Action, &l.ResourceType, &l.ResourceId,
 			&l.BeforeJson, &l.AfterJson, &l.Ip, &l.CreatedAt); err != nil {
-			return nil, 0, fmt.Errorf("读取审计行失败: %w", err)
+			return nil, 0, fmt.Errorf("failed to scan audit log row: %w", err)
 		}
 		logs = append(logs, l)
 	}

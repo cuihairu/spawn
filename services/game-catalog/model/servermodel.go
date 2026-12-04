@@ -1,7 +1,8 @@
 package model
 
-// GP-201 区服目录/充值目标：game_servers 表 CRUD。
-// 归属校验（合作方只能操作自有游戏的区服）在 logic 层做，这里只管数据。
+// GP-201 server catalog/top-up targets: CRUD on the game_servers table.
+// Ownership checks (a partner may only operate servers of its own games) are
+// done in the logic layer; this file only handles data.
 
 import (
 	"database/sql"
@@ -15,8 +16,10 @@ func scanServer(s *GameServer) []any {
 	return []any{&s.Id, &s.GameId, &s.Name, &s.Region, &s.Status, &s.Sort, &s.PlannedOpenAt, &s.CreatedAt, &s.UpdatedAt}
 }
 
-// CreateGameServer 新建区服；状态由 logic 层校验后传入（空串按 open 落库兜底）。
-// PlannedOpenAt 为开服计划时间（GP-306，RFC3339；空 = 未排期）。
+// CreateGameServer creates a server; the status is validated by the logic
+// layer before being passed in (an empty string falls back to open on write).
+// PlannedOpenAt is the scheduled server-open time (GP-306, RFC3339;
+// empty = not scheduled).
 func (m *AdminModel) CreateGameServer(gameId string, s *GameServer) (*GameServer, error) {
 	now := nowUTC()
 	if strings.TrimSpace(s.Status) == "" {
@@ -39,7 +42,7 @@ func (m *AdminModel) CreateGameServer(gameId string, s *GameServer) (*GameServer
 	}, nil
 }
 
-// GetGameServer 按主键查区服。
+// GetGameServer fetches a server by primary key.
 func (m *AdminModel) GetGameServer(id int64) (*GameServer, error) {
 	var s GameServer
 	err := m.db.QueryRow(
@@ -54,8 +57,9 @@ func (m *AdminModel) GetGameServer(id int64) (*GameServer, error) {
 	return &s, nil
 }
 
-// ListGameServers 列游戏的区服，按 sort 升序、id 稳定排序；
-// includeClosed=false 供玩家公开侧使用（closed 下线区服不外露）。
+// ListGameServers lists a game's servers, ordered by sort ascending with a
+// stable id tiebreak; includeClosed=false is for the public player side
+// (closed offline servers are not exposed).
 func (m *AdminModel) ListGameServers(gameId string, includeClosed bool) ([]*GameServer, error) {
 	q := `SELECT ` + serverColumns + ` FROM game_servers WHERE game_id = ?`
 	if !includeClosed {
@@ -78,8 +82,10 @@ func (m *AdminModel) ListGameServers(gameId string, includeClosed bool) ([]*Game
 	return out, rows.Err()
 }
 
-// UpdateGameServer 全量更新（logic 层先读旧值合并补丁，保持跨库可移植；
-// 不以 RowsAffected 判存在——MySQL 默认只计变更行，幂等更新会误报 0）。
+// UpdateGameServer does a full update (the logic layer reads the old values
+// and merges the patch first, keeping this portable across databases;
+// existence is not judged by RowsAffected — MySQL by default counts only
+// changed rows, so an idempotent update would wrongly report 0).
 func (m *AdminModel) UpdateGameServer(s *GameServer) (*GameServer, error) {
 	now := nowUTC()
 	if _, err := m.db.Exec(
@@ -92,15 +98,18 @@ func (m *AdminModel) UpdateGameServer(s *GameServer) (*GameServer, error) {
 	return s, nil
 }
 
-// ---- GP-306 开服预约 ----
+// ---- GP-306 server-open reservations ----
 
-// GP-306 开服排期到点自动开服。
+// GP-306 servers open automatically when their schedule comes due.
 
-// ListScheduledServers 已排期且未开服的区服（planned_open_at 非空、status
-// 仍为 closed）。**不在 SQL 里比较时间**：planned_open_at 是带时区偏移的
-// RFC3339，跨偏移的字符串比较不成立（"+08:00" 与 "Z" 的字典序错位），
-// 是否到点由调用方按时刻精确判定。排序按排期升序，故先到期者总排在
-// 窗口内，limit 不会把已到期行挤出（无饥饿）。
+// ListScheduledServers lists scheduled not-yet-open servers (planned_open_at
+// non-empty, status still closed). **No time comparison in SQL**:
+// planned_open_at is RFC3339 with a timezone offset, and string comparison
+// across offsets does not hold (the lexicographic order of "+08:00" vs "Z" is
+// misaligned); whether a server is due is decided precisely by the caller
+// against the instant. Ordered by schedule ascending, so the earliest-due
+// rows always fall inside the window and limit never squeezes due rows out
+// (no starvation).
 func (m *AdminModel) ListScheduledServers(limit int) ([]*GameServer, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
@@ -125,9 +134,11 @@ func (m *AdminModel) ListScheduledServers(limit int) ([]*GameServer, error) {
 	return out, rows.Err()
 }
 
-// OpenServerIfDue 到点开服的条件 UPDATE（幂等防双开）：仅当状态仍为
-// closed 且排期未被改动才置 open；返回 false 表示已被手动开服、改过排期
-// 或被下线，扫描与手动 PATCH 并发时以先到者为准。
+// OpenServerIfDue is a conditional UPDATE that opens a server when due
+// (idempotent, guards against double-opening): status is set to open only
+// while it is still closed and the schedule is untouched; false means it was
+// already opened manually, rescheduled, or taken offline — when the scanner
+// races a manual PATCH, whoever gets there first wins.
 func (m *AdminModel) OpenServerIfDue(id int64, currentStatus, plannedOpenAt string) (bool, error) {
 	if currentStatus != ServerStatusClosed || strings.TrimSpace(plannedOpenAt) == "" {
 		return false, nil
@@ -153,8 +164,10 @@ func scanReservation(r *ServerReservation) []any {
 	return []any{&r.Id, &r.GameId, &r.ServerId, &r.UserId, &r.NotifiedAt, &r.CreatedAt}
 }
 
-// ReserveServer 开服预约（幂等：UNIQUE(server_id,user_id)，重复预约返回既有行
-// 与 created=false）。预约语义由 logic 层校验（区服归属、未开服才可预约）。
+// ReserveServer reserves a server-open slot (idempotent:
+// UNIQUE(server_id,user_id); a duplicate reservation returns the existing row
+// with created=false). Reservation semantics are validated by the logic layer
+// (server ownership; only unopened servers can be reserved).
 func (m *AdminModel) ReserveServer(r *ServerReservation) (*ServerReservation, bool, error) {
 	now := nowUTC()
 	res, err := m.db.Exec(
@@ -186,7 +199,7 @@ func (m *AdminModel) ReserveServer(r *ServerReservation) (*ServerReservation, bo
 	return existing, false, err
 }
 
-// GetReservation 查单条预约。
+// GetReservation fetches a single reservation.
 func (m *AdminModel) GetReservation(serverId, userId int64) (*ServerReservation, error) {
 	var r ServerReservation
 	err := m.db.QueryRow(
@@ -202,13 +215,14 @@ func (m *AdminModel) GetReservation(serverId, userId int64) (*ServerReservation,
 	return &r, nil
 }
 
-// CancelReservation 取消预约（删行；未预约不报错，幂等取消）。
+// CancelReservation cancels a reservation (deletes the row; not reserved is
+// not an error — idempotent cancel).
 func (m *AdminModel) CancelReservation(serverId, userId int64) error {
 	_, err := m.db.Exec(`DELETE FROM server_reservations WHERE server_id = ? AND user_id = ?`, serverId, userId)
 	return err
 }
 
-// ListMyReservations 玩家我的预约（新在前）。
+// ListMyReservations lists a player's own reservations (newest first).
 func (m *AdminModel) ListMyReservations(userId int64, limit int) ([]*ServerReservation, error) {
 	rows, err := m.db.Query(
 		`SELECT `+reservationColumns+` FROM server_reservations WHERE user_id = ? ORDER BY id DESC LIMIT ?`,
@@ -229,7 +243,8 @@ func (m *AdminModel) ListMyReservations(userId int64, limit int) ([]*ServerReser
 	return out, rows.Err()
 }
 
-// ListReservationUsersByGame 游戏维度去重预约人群（GP-306 版本/活动通知受众）。
+// ListReservationUsersByGame lists the game-level deduplicated reservation
+// audience (GP-306 version/event notification recipients).
 func (m *AdminModel) ListReservationUsersByGame(gameId string, limit int) ([]int64, error) {
 	rows, err := m.db.Query(
 		`SELECT DISTINCT user_id FROM server_reservations WHERE game_id = ? ORDER BY user_id LIMIT ?`,
@@ -250,7 +265,8 @@ func (m *AdminModel) ListReservationUsersByGame(gameId string, limit int) ([]int
 	return out, rows.Err()
 }
 
-// ListUnnotifiedReservations 区服维度未提醒预约（开服提醒只发一次）。
+// ListUnnotifiedReservations lists server-level reservations not yet notified
+// (the server-open reminder is sent only once).
 func (m *AdminModel) ListUnnotifiedReservations(serverId int64) ([]*ServerReservation, error) {
 	rows, err := m.db.Query(
 		`SELECT `+reservationColumns+` FROM server_reservations WHERE server_id = ? AND notified_at = '' ORDER BY id ASC`,
@@ -271,8 +287,9 @@ func (m *AdminModel) ListUnnotifiedReservations(serverId int64) ([]*ServerReserv
 	return out, rows.Err()
 }
 
-// MarkReservationsNotified 区服维度批量置已提醒（开服提醒送达后调用；
-// notified_at=” 行数即提醒数，幂等）。
+// MarkReservationsNotified batch-marks a server's reservations as notified
+// (called after the server-open reminder is delivered; the notified_at=”
+// row count equals the reminder count — idempotent).
 func (m *AdminModel) MarkReservationsNotified(serverId int64) error {
 	_, err := m.db.Exec(
 		`UPDATE server_reservations SET notified_at = ? WHERE server_id = ? AND notified_at = ''`,
