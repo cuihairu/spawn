@@ -1,5 +1,5 @@
-// Package analytics 承载 GP-402 经营分析端点 handler：S2S 摄入
-// （/internal/events）与管理查询（漏斗/留存/活动效果/账单核对）。
+// Package analytics hosts the GP-402 analytics endpoint handlers: S2S ingestion
+// (/internal/events) and admin queries (funnel/retention/activity effect/reconciliation).
 package analytics
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// IngestEventsHandler POST /internal/events（S2S：X-Internal-Token 严格比对）
+// IngestEventsHandler POST /internal/events (S2S: strict X-Internal-Token comparison)
 func IngestEventsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := alogic.CheckInternalToken(svcCtx, r.Header.Get("X-Internal-Token")); err != nil {
@@ -33,7 +33,7 @@ func IngestEventsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// AnalyticsOverviewHandler GET /api/v1/analytics/overview（名单管理员）
+// AnalyticsOverviewHandler GET /api/v1/analytics/overview (allowlist admins)
 func AnalyticsOverviewHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsOverviewReq
@@ -51,7 +51,7 @@ func AnalyticsOverviewHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// AnalyticsFunnelHandler GET /api/v1/analytics/funnel（名单管理员）
+// AnalyticsFunnelHandler GET /api/v1/analytics/funnel (allowlist admins)
 func AnalyticsFunnelHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsFunnelReq
@@ -69,7 +69,7 @@ func AnalyticsFunnelHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// AnalyticsRetentionHandler GET /api/v1/analytics/retention（名单管理员）
+// AnalyticsRetentionHandler GET /api/v1/analytics/retention (allowlist admins)
 func AnalyticsRetentionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsRetentionReq
@@ -87,7 +87,7 @@ func AnalyticsRetentionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// AnalyticsActivityEffectHandler GET /api/v1/analytics/activities/:id/effect（名单管理员）
+// AnalyticsActivityEffectHandler GET /api/v1/analytics/activities/:id/effect (allowlist admins)
 func AnalyticsActivityEffectHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsActivityReq
@@ -105,7 +105,7 @@ func AnalyticsActivityEffectHandler(svcCtx *svc.ServiceContext) http.HandlerFunc
 	}
 }
 
-// AnalyticsReconciliationHandler GET /api/v1/analytics/reconciliation（名单管理员）
+// AnalyticsReconciliationHandler GET /api/v1/analytics/reconciliation (allowlist admins)
 func AnalyticsReconciliationHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsReconciliationReq
@@ -123,8 +123,8 @@ func AnalyticsReconciliationHandler(svcCtx *svc.ServiceContext) http.HandlerFunc
 	}
 }
 
-// AnalyticsChannelEffectHandler GET /api/v1/analytics/channels（名单管理员）：
-// 渠道效果（F22/GP-403），按渠道标识聚合注册人数与付费金额。
+// AnalyticsChannelEffectHandler GET /api/v1/analytics/channels (allowlist admins):
+// channel effect (F22/GP-403), aggregating registrations and paid amount by channel identifier.
 func AnalyticsChannelEffectHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsChannelEffectReq
@@ -142,8 +142,8 @@ func AnalyticsChannelEffectHandler(svcCtx *svc.ServiceContext) http.HandlerFunc 
 	}
 }
 
-// AnalyticsPartnerHandler GET /api/v1/analytics/partner：合作方自助数据
-// （GP-404 F12，角色 partner + partner_id 行级隔离）
+// AnalyticsPartnerHandler GET /api/v1/analytics/partner: partner self-service data
+// (GP-404 F12, role partner + partner_id row-level isolation)
 func AnalyticsPartnerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsPartnerReq
@@ -161,8 +161,8 @@ func AnalyticsPartnerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// AnalyticsPartnerTrendHandler GET /api/v1/analytics/partner/trend：合作方
-// 自助日/周趋势（GP-404，角色 partner + partner_id 行级隔离）
+// AnalyticsPartnerTrendHandler GET /api/v1/analytics/partner/trend: partner
+// self-service daily/weekly trend (GP-404, role partner + partner_id row-level isolation)
 func AnalyticsPartnerTrendHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsPartnerTrendReq
@@ -180,8 +180,8 @@ func AnalyticsPartnerTrendHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// AnalyticsPartnerRetentionHandler GET /api/v1/analytics/partner/retention：
-// 合作方自助留存（GP-404，角色 partner + partner_id 行级隔离，口径同管理面）
+// AnalyticsPartnerRetentionHandler GET /api/v1/analytics/partner/retention:
+// partner self-service retention (GP-404, role partner + partner_id row-level isolation, same semantics as admin panel)
 func AnalyticsPartnerRetentionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsPartnerRetentionReq
@@ -199,8 +199,8 @@ func AnalyticsPartnerRetentionHandler(svcCtx *svc.ServiceContext) http.HandlerFu
 	}
 }
 
-// AnalyticsPartnerByGameHandler GET /api/v1/analytics/partner/by_game：
-// 合作方自助按游戏下钻明细（GP-404，角色 partner + partner_id 行级隔离）
+// AnalyticsPartnerByGameHandler GET /api/v1/analytics/partner/by_game:
+// partner self-service per-game drill-down detail (GP-404, role partner + partner_id row-level isolation)
 func AnalyticsPartnerByGameHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AnalyticsPartnerByGameReq

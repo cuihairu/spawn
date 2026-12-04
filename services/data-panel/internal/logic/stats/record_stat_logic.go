@@ -26,9 +26,10 @@ func NewRecordStatLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Record
 	}
 }
 
-// Record 战绩摄入（登录态）：归属恒取 JWT 的 user_id，body 不可指定。
-// 增量语义：负数 delta 拒绝（单调累加契约），空 game_id 拒绝；
-// played_at 缺省由模型层取当前 UTC 时间。
+// Record game record ingestion (logged in): ownership always takes the JWT user_id and cannot
+// be specified in the body. Incremental semantics: negative deltas are rejected (monotonic
+// accumulation contract), an empty game_id is rejected; a missing played_at defaults to the
+// current UTC time at the model layer.
 func (l *RecordStatLogic) Record(req *types.RecordStatReq) (*types.RecordedStatResp, error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {

@@ -32,7 +32,8 @@ func main() {
 	}
 }
 
-// run 装配并启动支付接入服务；配置加载失败以错误返回（非 panic）。
+// run assembles and starts the payment ingestion service; config load failure
+// is returned as an error (not panic).
 func run() error {
 	flag.Parse()
 
@@ -41,8 +42,9 @@ func run() error {
 		return fmt.Errorf("load config %s: %w", *configFile, err)
 	}
 
-	// 与 game-catalog / courier-adapter 生产装配一致：注册 logic 层错误处理器，
-	// 使 apiError（404/403 等）渲染为真实 HTTP 状态码。
+	// Consistent with game-catalog / courier-adapter production assembly:
+	// register the logic-layer error handler so apiError (404/403 etc.)
+	// renders as real HTTP status codes.
 	httpx.SetErrorHandlerCtx(logic.ErrorHandler)
 
 	server := rest.MustNewServer(c.RestConf)
@@ -51,44 +53,51 @@ func run() error {
 	ctx := svc.NewServiceContext(c)
 	handler.RegisterHandlers(server, ctx)
 
-	// GP-203 定时恢复：账本持久化在 DB，重启后新实例继续扫（重启恢复），
-	// ctx 取消即退出。
+	// GP-203 scheduled recovery: the ledger is persisted in the DB, so a new
+	// instance continues scanning after restart (restart recovery); exits when
+	// ctx is cancelled.
 	recoveryCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	recovery := delivery.NewRecovery(ctx.DeliveryDB, ctx.Dispatcher,
 		time.Second*time.Duration(c.Delivery.RetryIntervalSeconds))
 	go recovery.Run(recoveryCtx)
 
-	// GP-302 奖励评估扫描：PAID 队列重投（PROMOTIONS_URL 未配置时空转退出），
-	// 与发货恢复共用同一 ctx（进程信号面）。
+	// GP-302 reward evaluation scan: redelivery of the PAID queue (spins idle and
+	// exits when PROMOTIONS_URL is not configured), sharing the same ctx as the
+	// delivery recovery (process signal surface).
 	go ctx.PromotionBridge.Scan(recoveryCtx,
 		time.Second*time.Duration(c.Promotions.Interval))
 
-	// GP-305 超时释放扫描：locked 且下单后久未 PAID 的券退回 claimed（P0
-	// 修复），与发货恢复共用同一 ctx（进程信号面）。
+	// GP-305 timeout release scan: coupons that are locked and have not reached
+	// PAID long after ordering return to claimed (P0 fix), sharing the same ctx
+	// as the delivery recovery (process signal surface).
 	release := couponrec.NewRelease(ctx.CouponDB,
 		time.Second*time.Duration(c.Coupon.LockTtlSeconds),
 		time.Second*time.Duration(c.Coupon.ReleaseIntervalSeconds))
 	go release.Run(recoveryCtx)
 
-	// GP-402 经营分析 outbox 重投：data-panel 短时不可达时补偿投递（本地
-	// 持久化，重启续扫），与发货恢复共用同一 ctx（进程信号面）；
-	// DATA_PANEL_URL 未配置时 NewRelay 返回 nil，不启动。
+	// GP-402 business analytics outbox redelivery: compensating delivery when
+	// data-panel is briefly unreachable (local persistence, resumes scanning
+	// after restart), sharing the same ctx as the delivery recovery (process
+	// signal surface); when DATA_PANEL_URL is not configured NewRelay returns
+	// nil and does not start.
 	if ctx.AnalyticsRelay != nil {
 		go ctx.AnalyticsRelay.Run(recoveryCtx)
 	}
 
-	// GP-404 业务通知 outbox 重投：community 短时不可达时补偿投递（本地
-	// 持久化，重启续扫），共用同一 ctx（进程信号面）；COMMUNITY_URL 未配置
-	// 时 NewRelay 返回 nil，不启动。
+	// GP-404 business notification outbox redelivery: compensating delivery when
+	// community is briefly unreachable (local persistence, resumes scanning
+	// after restart), sharing the same ctx (process signal surface); when
+	// COMMUNITY_URL is not configured NewRelay returns nil and does not start.
 	if ctx.NotifyRelay != nil {
 		go ctx.NotifyRelay.Run(recoveryCtx)
 	}
 
-	// GP-204 退款执行器：PENDING 退款意图 → Courier 管理面退款端点 →
-	// EXECUTED/REJECTED（瞬态失败留 PENDING 下轮重试），共用同一 ctx（进程
-	// 信号面）；COURIER_PAYMENTS_ADMIN_TOKEN 未配置时 NewExecutor 返回 nil，
-	// 不启动（退款保持 PENDING 不伪造成功）。
+	// GP-204 refund executor: PENDING refund intent → Courier admin refund
+	// endpoint → EXECUTED/REJECTED (transient failures stay PENDING for the
+	// next retry round), sharing the same ctx (process signal surface); when
+	// COURIER_PAYMENTS_ADMIN_TOKEN is not configured NewExecutor returns nil
+	// and does not start (refunds stay PENDING, no fake success).
 	if ctx.RefundExec != nil {
 		go ctx.RefundExec.Run(recoveryCtx)
 	}

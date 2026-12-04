@@ -1,8 +1,9 @@
-// Package cache 提供进程内 TTL+LRU 键值缓存（community 模型层读缓存）。
+// Package cache provides an in-process TTL+LRU key-value cache (the read cache for the community model layer).
 //
-// 选型背景见 docs/development-guide.md「数据库集成 → 设计决策」：
-// 当前无多实例部署且 CI 无 Redis 服务，进程内缓存语义正确、零外部依赖；
-// 需跨进程失效时在同一接入点替换为 go-zero cache.Cache（Redis）。
+// See "Database integration -> design decisions" in docs/development-guide.md for the rationale:
+// there is currently no multi-instance deployment and CI has no Redis service, so an in-process
+// cache is semantically correct with zero external dependencies; when cross-process invalidation
+// is needed, replace it with go-zero cache.Cache (Redis) at the same hook point.
 package cache
 
 import (
@@ -11,16 +12,16 @@ import (
 	"time"
 )
 
-// Cache 进程内键值缓存：TTL 过期 + LRU 容量上限。
-// 必须经 New 构造（零值不可用）。ttl<=0 表示禁用：Get 恒未命中，Set 为 no-op。
-// 时钟经 now 字段注入，测试可替换以避免真实 sleep。
+// Cache is an in-process key-value cache: TTL expiry + LRU capacity cap.
+// It must be constructed via New (the zero value is unusable). ttl<=0 disables it: Get never hits, Set is a no-op.
+// The clock is injected via the now field so tests can replace it to avoid real sleeps.
 type Cache[K comparable, V any] struct {
 	ttl time.Duration
 	max int
 	now func() time.Time
 
 	mu    sync.Mutex
-	ll    *list.List // 前端最新
+	ll    *list.List // front = most recently used
 	items map[K]*list.Element
 }
 
@@ -30,7 +31,7 @@ type entry[K comparable, V any] struct {
 	expiresAt time.Time
 }
 
-// New 构造缓存。ttl<=0 返回禁用状态的缓存；max<=0 取默认 1024。
+// New constructs the cache. ttl<=0 returns a disabled cache; max<=0 uses the default 1024.
 func New[K comparable, V any](ttl time.Duration, max int) *Cache[K, V] {
 	if max <= 0 {
 		max = 1024
@@ -44,7 +45,7 @@ func New[K comparable, V any](ttl time.Duration, max int) *Cache[K, V] {
 	}
 }
 
-// Get 取值；命中时刷新其在 LRU 中的位置。过期项就地清除。
+// Get fetches a value; on a hit it refreshes the entry's LRU position. Expired entries are removed in place.
 func (c *Cache[K, V]) Get(key K) (V, bool) {
 	var zero V
 	if c.ttl <= 0 {
@@ -67,7 +68,7 @@ func (c *Cache[K, V]) Get(key K) (V, bool) {
 	return ent.val, true
 }
 
-// Set 写入（或刷新）键值并重置过期时间；超出容量时淘汰最久未用项。
+// Set writes (or refreshes) a key-value and resets its expiry; evicts the least recently used entry when over capacity.
 func (c *Cache[K, V]) Set(key K, val V) {
 	if c.ttl <= 0 {
 		return
@@ -91,7 +92,7 @@ func (c *Cache[K, V]) Set(key K, val V) {
 	}
 }
 
-// Delete 删除键（模型层写路径的失效点）。
+// Delete removes a key (the invalidation point on the model layer's write path).
 func (c *Cache[K, V]) Delete(key K) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -101,7 +102,7 @@ func (c *Cache[K, V]) Delete(key K) {
 	}
 }
 
-// Len 返回当前存活条目数（含尚未按 Get 清理的过期项）。
+// Len returns the current number of live entries (including expired items not yet cleaned up by Get).
 func (c *Cache[K, V]) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -17,10 +17,10 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// PartnerLogic 合作方自助数据面（GP-404 F12）：partner 角色 + game-catalog
-// 绑定的 partner_id，数据按 partner_id 行级隔离（只统计本人名下事件）。
-// 角色权威在 game-catalog /me（data-panel 不复制角色数据）；目录不可达
-// fail-closed——无法判定归属就不返回数据。
+// PartnerLogic partner self-service data face (GP-404 F12): partner role + partner_id
+// bound by game-catalog; data is row-level isolated by partner_id (only events under the
+// caller are counted). Role authority lives in game-catalog /me (data-panel does not copy
+// role data); if the catalog is unreachable, fail closed—no attribution, no data.
 type PartnerLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -31,10 +31,11 @@ func NewPartnerLogic(ctx context.Context, svcCtx *svc.ServiceContext) *PartnerLo
 	return &PartnerLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// Query 期间内本人名下事件的按类型聚合（注册/活跃/下载/付费）。
-// 行级隔离键优先取 game-catalog 名下游戏 id（game→partner 归属的单一事实源，
-// 注册/活跃/下载等未带 partner_id 的平台级事件也能按游戏正确归属）；名下无
-// 游戏时回落 partner_id 命中。
+// Query aggregates events under the caller by type within the period (register/active/download/paid).
+// The row-level isolation key prefers the game ids owned via game-catalog (single source of truth
+// for game→partner ownership, so platform-level events such as register/active/download without
+// partner_id are still attributed correctly by game); when the caller has no games, it falls back
+// to partner_id matching.
 func (l *PartnerLogic) Query(req *types.AnalyticsPartnerReq) (*types.AnalyticsPartnerResp, error) {
 	partnerID, authHeader, err := l.requirePartner()
 	if err != nil {
@@ -47,7 +48,7 @@ func (l *PartnerLogic) Query(req *types.AnalyticsPartnerReq) (*types.AnalyticsPa
 	gameIds := l.ownGameIDs(authHeader, partnerID)
 	rows, err := l.svcCtx.AnalyticsSvc.PartnerOverview(from, to, partnerID, gameIds)
 	if err != nil {
-		return nil, httperr.Internal("聚合合作方数据失败")
+		return nil, httperr.Internal("failed to aggregate partner data")
 	}
 	items := make([]types.AnalyticsTypeCount, 0, len(rows))
 	for _, r := range rows {
@@ -58,10 +59,11 @@ func (l *PartnerLogic) Query(req *types.AnalyticsPartnerReq) (*types.AnalyticsPa
 	return &types.AnalyticsPartnerResp{From: from, To: to, PartnerId: partnerID, Items: items}, nil
 }
 
-// Trend 合作方自助日/周趋势（GP-404）：事件量与去重用户数按日或 ISO 周
-// 聚合，行级隔离与 Query 同款。granularity 只接受 day|week（缺省 day）。
-// 周分桶在 Go 侧并（SQL 周函数方言不一）；事件量按日累加，用户数按周
-// 去重——日级 users 相加会把一周内活跃多日的用户重复计入。
+// Trend partner self-service daily/weekly trend (GP-404): event counts and deduplicated
+// users aggregated by day or ISO week, with the same row-level isolation as Query.
+// granularity accepts only day|week (default day). Week bucketing is merged on the Go side
+// (SQL week functions differ by dialect); event counts accumulate per day, users are
+// deduplicated per week—summing daily users would double-count users active on multiple days.
 func (l *PartnerLogic) Trend(req *types.AnalyticsPartnerTrendReq) (*types.AnalyticsPartnerTrendResp, error) {
 	partnerID, authHeader, err := l.requirePartner()
 	if err != nil {
@@ -81,7 +83,7 @@ func (l *PartnerLogic) Trend(req *types.AnalyticsPartnerTrendReq) (*types.Analyt
 	gameIds := l.ownGameIDs(authHeader, partnerID)
 	rows, err := l.svcCtx.AnalyticsSvc.PartnerDailyTrend(from, to, partnerID, gameIds)
 	if err != nil {
-		return nil, httperr.Internal("聚合合作方趋势失败")
+		return nil, httperr.Internal("failed to aggregate partner trend")
 	}
 
 	resp := &types.AnalyticsPartnerTrendResp{
@@ -97,7 +99,7 @@ func (l *PartnerLogic) Trend(req *types.AnalyticsPartnerTrendReq) (*types.Analyt
 		return resp, nil
 	}
 
-	// 周：事件量按日累加进所属 ISO 周；用户数按周去重（(日,user) 对集合）
+	// Week: event counts accumulate per day into the owning ISO week; users are deduplicated per week ((day,user) pair set)
 	type weekAgg struct {
 		events int64
 		users  int64
@@ -117,7 +119,7 @@ func (l *PartnerLogic) Trend(req *types.AnalyticsPartnerTrendReq) (*types.Analyt
 	}
 	pairs, err := l.svcCtx.AnalyticsSvc.PartnerDailyActiveUsers("", from, to, partnerID, gameIds)
 	if err != nil {
-		return nil, httperr.Internal("聚合合作方趋势失败")
+		return nil, httperr.Internal("failed to aggregate partner trend")
 	}
 	userWeeks := make(map[int64]map[string]bool)
 	for _, p := range pairs {
@@ -153,9 +155,9 @@ func (l *PartnerLogic) Trend(req *types.AnalyticsPartnerTrendReq) (*types.Analyt
 	return resp, nil
 }
 
-// Retention 合作方自助留存（GP-404）：与管理面 /analytics/retention 共用
-// retentionParams 与 computeCohorts（口径单一来源，无第二套算法），仅按
-// partner_id 行级隔离（gameIds 优先、partner_id 回落）。
+// Retention partner self-service retention (GP-404): shares retentionParams and
+// computeCohorts with the admin-side /analytics/retention (single source of truth,
+// no second algorithm), isolating rows only by partner_id (gameIds first, partner_id fallback).
 func (l *PartnerLogic) Retention(req *types.AnalyticsPartnerRetentionReq) (*types.AnalyticsPartnerRetentionResp, error) {
 	partnerID, authHeader, err := l.requirePartner()
 	if err != nil {
@@ -168,7 +170,7 @@ func (l *PartnerLogic) Retention(req *types.AnalyticsPartnerRetentionReq) (*type
 	gameIds := l.ownGameIDs(authHeader, partnerID)
 	pairs, err := l.svcCtx.AnalyticsSvc.PartnerDailyActiveUsers(eventType, from, to, partnerID, gameIds)
 	if err != nil {
-		return nil, httperr.Internal("聚合合作方留存失败")
+		return nil, httperr.Internal("failed to aggregate partner retention")
 	}
 	return &types.AnalyticsPartnerRetentionResp{
 		EventType: eventType, From: from, To: to, Window: window, PartnerId: partnerID,
@@ -176,9 +178,10 @@ func (l *PartnerLogic) Retention(req *types.AnalyticsPartnerRetentionReq) (*type
 	}, nil
 }
 
-// ByGame 合作方自助按游戏下钻（GP-404）：名下游戏逐一的按事件类型明细
-// （事件量/去重用户数/付费金额），行级隔离与 Query 同款。名下无游戏时回落
-// partner_id 命中的事件也按 game_id 分组列出。
+// ByGame partner self-service per-game drill-down (GP-404): per-event-type details for each
+// owned game (event count/deduplicated users/paid amount), with the same row-level isolation
+// as Query. When the caller has no games, events matched by partner_id fallback are also
+// listed grouped by game_id.
 func (l *PartnerLogic) ByGame(req *types.AnalyticsPartnerByGameReq) (*types.AnalyticsPartnerByGameResp, error) {
 	partnerID, authHeader, err := l.requirePartner()
 	if err != nil {
@@ -191,7 +194,7 @@ func (l *PartnerLogic) ByGame(req *types.AnalyticsPartnerByGameReq) (*types.Anal
 	gameIds := l.ownGameIDs(authHeader, partnerID)
 	rows, err := l.svcCtx.AnalyticsSvc.PartnerByGame(from, to, partnerID, gameIds)
 	if err != nil {
-		return nil, httperr.Internal("聚合合作方按游戏明细失败")
+		return nil, httperr.Internal("failed to aggregate partner per-game details")
 	}
 	resp := &types.AnalyticsPartnerByGameResp{
 		From: from, To: to, PartnerId: partnerID,
@@ -217,9 +220,9 @@ func (l *PartnerLogic) ByGame(req *types.AnalyticsPartnerByGameReq) (*types.Anal
 	return resp, nil
 }
 
-// requirePartner 角色守卫：必须是 game-catalog 的 partner 角色且已绑定
-// 合作方 id（非 partner 或未绑定 → 403；目录不可达 → 502）。返回 authHeader
-// 供后续 /partner/games 复用（同一权威来源，不二次校验令牌）。
+// requirePartner role guard: must be the game-catalog partner role with a bound partner id
+// (non-partner or unbound → 403; catalog unreachable → 502). Returns authHeader for reuse by
+// /partner/games (same authority source, token is not revalidated).
 func (l *PartnerLogic) requirePartner() (int64, string, error) {
 	authHeader := ""
 	if v, ok := l.ctx.Value("auth_header").(string); ok {
@@ -227,19 +230,20 @@ func (l *PartnerLogic) requirePartner() (int64, string, error) {
 	}
 	role, partnerID, err := partnerRole(l.ctx, l.svcCtx, authHeader)
 	if err != nil {
-		return 0, "", httperr.New(http.StatusBadGateway, 50200, "角色服务不可用")
+		return 0, "", httperr.New(http.StatusBadGateway, 50200, "role service unavailable")
 	}
 	if role != "partner" {
 		return 0, "", httperr.Forbidden("partner only")
 	}
 	if partnerID <= 0 {
-		return 0, "", httperr.Forbidden("当前账号未绑定合作方")
+		return 0, "", httperr.Forbidden("current account is not bound to a partner")
 	}
 	return partnerID, authHeader, nil
 }
 
-// ownGameIDs 取本人名下游戏 id（game-catalog 归属权威；空 = 名下无游戏）。
-// 查询失败按空返回（回落 partner_id 口径），不阻断自助查询。
+// ownGameIDs fetches the game ids owned by the caller (game-catalog is the ownership authority;
+// empty = no games owned). On query failure it returns empty (falls back to partner_id), without
+// blocking the self-service query.
 func (l *PartnerLogic) ownGameIDs(authHeader string, partnerID int64) []string {
 	cfg := l.svcCtx.Config.GameCatalog
 	if cfg.BaseURL == "" {
@@ -292,7 +296,7 @@ func (l *PartnerLogic) ownGameIDs(authHeader string, partnerID int64) []string {
 	return out
 }
 
-// partnerRole 经 game-catalog GET /me 读平台角色与合作方归属（单一事实源）。
+// partnerRole reads the platform role and partner ownership via game-catalog GET /me (single source of truth).
 func partnerRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (string, int64, error) {
 	cfg := svcCtx.Config.GameCatalog
 	if cfg.BaseURL == "" {

@@ -27,8 +27,9 @@ func NewIngestLogic(ctx context.Context, svcCtx *svc.ServiceContext) *IngestLogi
 	return &IngestLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// CheckInternalToken S2S 摄入鉴权：X-Internal-Token 与配置严格比对；
-// 配置侧令牌为空时整体拒绝（fail-closed，不留默认口令）。
+// CheckInternalToken S2S ingest authentication: X-Internal-Token is strictly compared
+// against config; when the configured token is empty, everything is rejected
+// (fail-closed, no default secret).
 func CheckInternalToken(svcCtx *svc.ServiceContext, presented string) error {
 	want := svcCtx.Config.Internal.Token
 	if want == "" {
@@ -40,9 +41,9 @@ func CheckInternalToken(svcCtx *svc.ServiceContext, presented string) error {
 	return nil
 }
 
-// Ingest 批量摄入平台事实事件（event_id 幂等）。金额/订单等事实字段由
-// 产生方负责，摄入侧仅做类型白名单与字段卫生校验（负数金额拒绝、
-// occurred_at 必须可解析）。
+// Ingest batch ingestion of platform fact events (event_id is idempotent). Fact fields such
+// as amount/order are produced by the emitting side; the ingest side only applies a type
+// whitelist and field hygiene checks (negative amounts rejected, occurred_at must be parseable).
 func (l *IngestLogic) Ingest(req *types.IngestAnalyticsReq) (*types.IngestAnalyticsResp, error) {
 	if req == nil || len(req.Events) == 0 {
 		return nil, httperr.BadRequest("events required")
@@ -79,14 +80,15 @@ func (l *IngestLogic) Ingest(req *types.IngestAnalyticsReq) (*types.IngestAnalyt
 		if len(in.OrderId) > 64 {
 			return nil, httperr.BadRequest("order_id too long")
 		}
-		// GP-403 渠道标识：列宽 64，trim 空白（渠道 code 由产生方登记，
-		// 摄入侧只做卫生长度校验，不维护渠道白名单——空串即自然流量）。
+		// GP-403 channel identifier: column width 64, trimmed of whitespace (channel codes are
+		// registered by the producing side; the ingest side only performs hygiene length checks and
+		// keeps no channel whitelist—an empty string means organic traffic).
 		channel := strings.TrimSpace(in.Channel)
 		if len(channel) > 64 {
 			return nil, httperr.BadRequest("channel too long")
 		}
-		// GP-402 币种：ISO 4217 常规 3 位，列宽 8，trim 空白；空 = 平台默认
-		// （按 defaultEventCurrency 归并对账分桶）。
+		// GP-402 currency: ISO 4217 typically 3 chars, column width 8, trimmed of whitespace;
+		// empty = platform default (bucketed by defaultEventCurrency for reconciliation).
 		currency := strings.TrimSpace(in.Currency)
 		if len(currency) > 8 {
 			return nil, httperr.BadRequest("currency too long")
@@ -114,7 +116,7 @@ func (l *IngestLogic) Ingest(req *types.IngestAnalyticsReq) (*types.IngestAnalyt
 	return &types.IngestAnalyticsResp{Accepted: int64(accepted)}, nil
 }
 
-// adminUserStr 提取登录用户 ID 的字符串形态（权限名单比对用）。
+// adminUserStr extracts the signed-in user ID as a string (for allow-list comparison).
 func adminUserStr(ctx context.Context) (string, error) {
 	id, _, err := common.UserFromContext(ctx)
 	if err != nil {
@@ -123,7 +125,7 @@ func adminUserStr(ctx context.Context) (string, error) {
 	return strconv.FormatInt(id, 10), nil
 }
 
-// requireAnalyticsAdmin 查询域统一权限闸：不在 AdminUserIds 名单即 403。
+// requireAnalyticsAdmin unified permission gate for the query domain: not on the AdminUserIds list returns 403.
 func requireAnalyticsAdmin(svcCtx *svc.ServiceContext, ctx context.Context) error {
 	user, err := adminUserStr(ctx)
 	if err != nil {

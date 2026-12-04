@@ -65,8 +65,8 @@ func TestNewServiceContext_SqlOpenMalformedDSNPanic(t *testing.T) {
 		if r == nil {
 			t.Fatal("malformed DSN must panic at sql.Open")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "连接数据库失败") {
-			t.Fatalf("panic = %v, want 连接数据库失败", r)
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "connect database failed") {
+			t.Fatalf("panic = %v, want connect database failed", r)
 		}
 	}()
 	NewServiceContext(c)
@@ -84,8 +84,8 @@ func TestNewServiceContext_BadSQLitePathPanic(t *testing.T) {
 		if r == nil {
 			t.Fatal("unopenable sqlite file must panic in NewServiceContext")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "数据库连接测试失败") {
-			t.Fatalf("panic = %v, want 数据库连接测试失败", r)
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "database connection test failed") {
+			t.Fatalf("panic = %v, want database connection test failed", r)
 		}
 	}()
 	NewServiceContext(c)
@@ -114,8 +114,8 @@ func TestNewServiceContext_CreateTableFailsPanic(t *testing.T) {
 		if r == nil {
 			t.Fatal("readonly db without player_stats table must panic at CreateTable")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "创建战绩表失败") {
-			t.Fatalf("panic = %v, want 创建战绩表失败", r)
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "failed to create player stats table") {
+			t.Fatalf("panic = %v, want failed to create player stats table", r)
 		}
 	}()
 	NewServiceContext(c)
@@ -145,8 +145,8 @@ func TestNewServiceContext_SeedIfEmptyFailsPanic(t *testing.T) {
 		if r == nil {
 			t.Fatal("malformed table must panic at SeedIfEmpty")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "初始化战绩种子数据失败") {
-			t.Fatalf("panic = %v, want 初始化战绩种子数据失败", r)
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "failed to initialize player stats seed data") {
+			t.Fatalf("panic = %v, want failed to initialize player stats seed data", r)
 		}
 	}()
 	NewServiceContext(c)

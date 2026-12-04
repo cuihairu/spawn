@@ -413,7 +413,7 @@ func TestPlayerStatsListGames_DriverRowIterationError(t *testing.T) {
 			reply: stubReply{cols: []string{"game_id"}, nextErr: errors.New("driver boom mid-iterate")}},
 	}}})}
 
-	if _, _, err := m.ListGames(7, 50, 0); err == nil || !strings.Contains(err.Error(), "遍历战绩行失败") {
+	if _, _, err := m.ListGames(7, 50, 0); err == nil || !strings.Contains(err.Error(), "failed to iterate player stats rows") {
 		t.Fatalf("err = %v, want row iteration failure", err)
 	}
 }

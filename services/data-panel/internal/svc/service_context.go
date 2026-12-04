@@ -33,8 +33,8 @@ type ServiceContext struct {
 func NewServiceContext(c config.Config) *ServiceContext {
 	jwtTool := utils.NewAuth(c.Auth.JWTSecret)
 
-	// DSN 含 file: 或 .db → SQLite（开发/测试），否则 MySQL（与
-	// user-service / game-catalog / content-service / community 同款探测）。
+	// DSN containing file: or .db → SQLite (development/testing), otherwise MySQL (the same
+	// detection as user-service / game-catalog / content-service / community).
 	var db *sql.DB
 	var err error
 
@@ -46,31 +46,32 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		db, err = sql.Open("mysql", dataSource)
 	}
 	if err != nil {
-		panic(fmt.Sprintf("连接数据库失败: %v", err))
+		panic(fmt.Sprintf("connect database failed: %v", err))
 	}
 
-	// 启动期连通性检查，失败快速终止
+	// Startup connectivity check; fail fast on error
 	if err := db.Ping(); err != nil {
-		panic(fmt.Sprintf("数据库连接测试失败: %v", err))
+		panic(fmt.Sprintf("database connection test failed: %v", err))
 	}
 
 	statsModel := model.NewPlayerStatsModel(db)
 
-	// 建表 + 空表写入内嵌演示战绩（首次启动初始化面板演示数据）
+	// Create tables + write the embedded demo player stats into an empty table (first-start
+	// initialization of the panel demo data)
 	if err := statsModel.CreateTable(); err != nil {
-		panic(fmt.Sprintf("创建战绩表失败: %v", err))
+		panic(fmt.Sprintf("failed to create player stats table: %v", err))
 	}
 	if err := statsModel.SeedIfEmpty(); err != nil {
-		panic(fmt.Sprintf("初始化战绩种子数据失败: %v", err))
+		panic(fmt.Sprintf("failed to initialize player stats seed data: %v", err))
 	}
 
-	// GP-402 经营分析事件域：建 platform_events 表（幂等）
+	// GP-402 analytics event domain: create the platform_events table (idempotent)
 	analyticsModel := model.NewAnalyticsEventsModel(db)
 	if err := analyticsModel.CreateAnalyticsTable(); err != nil {
-		panic(fmt.Sprintf("创建平台事件表失败: %v", err))
+		panic(fmt.Sprintf("failed to create platform events table: %v", err))
 	}
 
-	// GP-402 经营分析名单：逗号分隔串拆分为 []string（见 config 注释）
+	// GP-402 analytics allowlist: split the comma-separated string into []string (see the config comment)
 	var analyticsAdminIds []string
 	for _, raw := range strings.Split(c.Analytics.AdminUserIds, ",") {
 		if id := strings.TrimSpace(raw); id != "" {
@@ -88,8 +89,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 }
 
-// IsAnalyticsAdmin GP-402 经营分析查询权限：AdminUserIds 名单内才可查
-// 漏斗/留存/活动效果/账单核对（名单为空即全关，fail-closed）。
+// IsAnalyticsAdmin GP-402 analytics query permission: only users on the AdminUserIds list may
+// query funnel/retention/activity effect/billing reconciliation (an empty list disables
+// everything, fail-closed).
 func (sc *ServiceContext) IsAnalyticsAdmin(userID string) bool {
 	for _, id := range sc.analyticsAdminIds {
 		if id == userID {
@@ -99,8 +101,9 @@ func (sc *ServiceContext) IsAnalyticsAdmin(userID string) bool {
 	return false
 }
 
-// ensureSQLiteDir 为 SQLite 文件 DSN 预创建父目录；内存库与无路径 DSN 原样返回。
-// 目录创建失败不在此处报错，交给后续 Ping 暴露真实原因。
+// ensureSQLiteDir pre-creates the parent directory for a SQLite file DSN; in-memory and
+// path-less DSNs are returned unchanged. A directory-creation failure is not reported here; the
+// subsequent Ping surfaces the real reason.
 func ensureSQLiteDir(dsn string) string {
 	path := strings.TrimPrefix(dsn, "file:")
 	if i := strings.Index(path, "?"); i >= 0 {

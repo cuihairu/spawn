@@ -24,8 +24,8 @@ func NewGetGameStatLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetGa
 	}
 }
 
-// GetGameStat 单游戏战绩详情（公开读；未命中走模型哨兵 ErrStatNotFound，
-// HTTP 层由 ErrorHandler 映射 404）。
+// GetGameStat detail of a single game's record (public read; a miss goes through the model
+// sentinel ErrStatNotFound, mapped to 404 by ErrorHandler at the HTTP layer).
 func (l *GetGameStatLogic) GetGameStat(req *types.GetGameStatReq) (*types.PlayerStatResp, error) {
 	if req == nil || req.UserId <= 0 || req.GameId == "" {
 		return nil, httperr.BadRequest("invalid user id or game id")

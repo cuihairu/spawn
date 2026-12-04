@@ -14,7 +14,7 @@ import (
 )
 
 func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
-	// 公开读路由：战绩面板为只读展示数据
+	// Public read routes: the stats panel is read-only display data
 	server.AddRoutes(
 		[]rest.Route{
 			{
@@ -36,7 +36,7 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		rest.WithPrefix("/api/v1"),
 	)
 
-	// 受保护路由：战绩摄入需要 Bearer 令牌（由 user-service 签发）
+	// Protected routes: stats ingestion requires a Bearer token (issued by user-service)
 	server.AddRoutes(
 		rest.WithMiddlewares(
 			[]rest.Middleware{serverCtx.Auth},
@@ -51,8 +51,8 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		rest.WithPrefix("/api/v1"),
 	)
 
-	// GP-402 经营分析（F24）：S2S 事件摄入口（X-Internal-Token 严格比对，
-	// 空令牌 fail-closed；/internal/* 不经网关暴露）
+	// GP-402 analytics (F24): S2S event ingestion endpoint (strict X-Internal-Token comparison,
+	// empty token fail-closed; /internal/* not exposed via the gateway)
 	server.AddRoutes(
 		[]rest.Route{
 			{
@@ -63,8 +63,8 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 		},
 	)
 
-	// GP-402 经营分析查询：漏斗/留存/活动效果/账单核对，登录 +
-	// Analytics.AdminUserIds 名单双闸（名单为空全关）
+	// GP-402 analytics queries: funnel/retention/activity effect/reconciliation, login +
+	// Analytics.AdminUserIds allowlist double gate (all blocked when the allowlist is empty)
 	server.AddRoutes(
 		rest.WithMiddlewares(
 			[]rest.Middleware{serverCtx.Auth},
@@ -99,13 +99,13 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Path:    "/analytics/channels",
 					Handler: analytics.AnalyticsChannelEffectHandler(serverCtx),
 				},
-				// GP-404 合作方自助数据（角色 partner + partner_id 行级隔离）
+				// GP-404 partner self-service data (role partner + partner_id row-level isolation)
 				{
 					Method:  http.MethodGet,
 					Path:    "/analytics/partner",
 					Handler: analytics.AnalyticsPartnerHandler(serverCtx),
 				},
-				// GP-404 合作方自助趋势/留存（口径与管理面一致，仅行级隔离）
+				// GP-404 partner self-service trend/retention (same semantics as the admin panel, row-level isolation only)
 				{
 					Method:  http.MethodGet,
 					Path:    "/analytics/partner/trend",
@@ -116,7 +116,7 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Path:    "/analytics/partner/retention",
 					Handler: analytics.AnalyticsPartnerRetentionHandler(serverCtx),
 				},
-				// GP-404 合作方自助按游戏下钻明细
+				// GP-404 partner self-service per-game drill-down detail
 				{
 					Method:  http.MethodGet,
 					Path:    "/analytics/partner/by_game",

@@ -1,14 +1,18 @@
 package model
 
-// GP-205 最小厂商对账单：从只读投影（order_projection 事实副本）按商户
-// 维度聚合实付/优惠承担/退款冲减，算合同分成基数与差异；先人工确认、
-// CSV 导出，**不自动打款**（F23）。
+// GP-205 minimal vendor statement: aggregate paid/discount-borne/refund offsets
+// by merchant from the read-only projection (order_projection fact replica),
+// compute the contract split base and difference; manual confirmation first,
+// CSV export, **no automatic payout** (F23).
 //
-// 事实源仍是 Courier teller（设计 §3.1 交易唯一事实源），本服务不旁路
-// 契约：投影由回调/投递上报驱动（无主动拉取，可能滞后于 Courier 事实，
-// 对账走查归 GP-206）。优惠承担已接（GP-305 券折让账本 coupon_order_links，
-// 1dab81a）；退款冲减只计 EXECUTED（执行器已接线 6176ea1，Courier 退款
-// 端点部署激活前退款停 PENDING，冲减为 0）。
+// The source of truth remains the Courier teller (design §3.1 single source of
+// transaction truth); this service does not bypass the contract: the projection
+// is driven by callbacks/delivery reports (no active pull, may lag behind
+// Courier facts; reconciliation walkthrough tracked in GP-206). Discount
+// bearing is wired in (GP-305 coupon discount ledger coupon_order_links,
+// 1dab81a); refund offsets only count EXECUTED (executor wired in 6176ea1;
+// refunds stay PENDING until the Courier refund endpoint is deployed and
+// activated, offsets are 0).
 
 import (
 	"database/sql"
@@ -17,21 +21,22 @@ import (
 	"strings"
 )
 
-// 对账单状态（先人工确认，不自动打款）。disputed = 合作方对差异提出异议
-// （GP-404），此时运营须复核处理（/admin/statements/:id/resolve），
-// 复核通过才置 confirmed；确认后不可再改。
+// Statement statuses (manual confirmation first, no automatic payout).
+// disputed = the partner raises a dispute over the difference (GP-404); ops
+// must review and resolve (/admin/statements/:id/resolve), and only after
+// review passes is it set to confirmed; once confirmed it cannot be changed.
 const (
 	StatementStatusDraft     = "draft"
 	StatementStatusDisputed  = "disputed"
 	StatementStatusConfirmed = "confirmed"
 )
 
-// 已付状态（计入实付与订单数；含断单停 PAID，可对账）。
+// Paid statuses (counted in paid total and order count; including terminal PAID, reconcilable).
 const statementPaidStatuses = "('PAID','DELIVERED','CLOSED')"
 
 var ErrStatementNotFound = errors.New("vendor statement not found")
 
-// VendorStatement 对账单快照（一厂商+一商户+一周期一条；重新生成更新草稿）。
+// VendorStatement statement snapshot (one per vendor+merchant+period; regeneration updates the draft).
 type VendorStatement struct {
 	Id            int64  `json:"id"`
 	Vendor        string `json:"vendor"`
@@ -50,8 +55,9 @@ type VendorStatement struct {
 	Status        string `json:"status"`
 	ConfirmedBy   int64  `json:"confirmed_by"`
 	ConfirmedAt   string `json:"confirmed_at"`
-	// DisputeBy/DisputeAt/DisputeReason 结算差异异议（GP-404）：合作方对差异
-	// 提出异议时记录（非空表示存在未处理异议），运营复核处理后清空。
+	// DisputeBy/DisputeAt/DisputeReason settlement difference dispute (GP-404):
+	// recorded when the partner raises a dispute over the difference (non-empty
+	// means an unresolved dispute exists); cleared after ops review and resolution.
 	DisputeBy     int64  `json:"dispute_by"`
 	DisputeAt     string `json:"dispute_at"`
 	DisputeReason string `json:"dispute_reason"`
@@ -60,13 +66,13 @@ type VendorStatement struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
-// StatementPaidAggregate 实付聚合（金额 + 订单数）。
+// StatementPaidAggregate paid aggregate (amount + order count).
 type StatementPaidAggregate struct {
 	Amount int64
 	Count  int
 }
 
-// StatementLineItem 对账单明细行（每笔已付订单）。
+// StatementLineItem statement line item (each paid order).
 type StatementLineItem struct {
 	OrderId     string
 	GameId      string
@@ -77,9 +83,11 @@ type StatementLineItem struct {
 	PaidAt      string
 }
 
-// StatementDisputeRound 异议轮次留痕（GP-404）：每次异议一条，版本化时间线。
-// 主表 dispute_reason 覆盖式只留最新一轮，本表保留全部异议轮次与其复核人，
-// 复核差异责任时可按轮次回溯「何时以何理由异议、当时差异多少、谁复核的」。
+// StatementDisputeRound dispute round trace (GP-404): one row per dispute,
+// versioned timeline. The main table's dispute_reason keeps only the latest
+// round overwritten; this table retains all dispute rounds and their reviewers,
+// so difference responsibility can be traced per round ("when and why disputed,
+// what the difference was then, who reviewed it").
 type StatementDisputeRound struct {
 	Id            int64  `json:"id"`
 	StatementId   int64  `json:"statement_id"`
@@ -100,7 +108,7 @@ func scanStatementDisputeRound(r *StatementDisputeRound) []any {
 		&r.DisputeReason, &r.DiffAtDispute, &r.ResolvedBy, &r.ResolvedAt, &r.CreatedAt}
 }
 
-// StatementModel 对账单数据访问。
+// StatementModel statement data access.
 type StatementModel struct {
 	db *sql.DB
 }
@@ -197,17 +205,20 @@ func (m *StatementModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建厂商对账单表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create statement tables (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
-	// 存量库补异议列（GP-404 结算差异处理）：CREATE TABLE IF NOT EXISTS 不会
-	// 给已有表加列，故按双方言各试一次 ALTER（列已存在视为成功，不阻断启动）。
+	// Add dispute columns to existing databases (GP-404 settlement difference
+	// handling): CREATE TABLE IF NOT EXISTS does not add columns to existing
+	// tables, so try ALTER once per dialect (existing column counts as success,
+	// does not block startup).
 	return m.migrateStatementColumns()
 }
 
-// migrateStatementColumns 存量 vendor_statements 补 dispute_by/dispute_at/
-// dispute_reason 列（口径同 couponmodel.migrateCouponColumns）。
+// migrateStatementColumns adds the dispute_by/dispute_at/dispute_reason
+// columns to existing vendor_statements (same convention as
+// couponmodel.migrateCouponColumns).
 func (m *StatementModel) migrateStatementColumns() error {
 	lastErr := error(nil)
 	for _, stmt := range []string{
@@ -225,7 +236,7 @@ func (m *StatementModel) migrateStatementColumns() error {
 	msg := lastErr.Error()
 	if strings.Contains(msg, "duplicate column") || strings.Contains(msg, "exists") ||
 		strings.Contains(msg, "already exists") || strings.Contains(msg, "duplicate") {
-		return nil // 已补过列
+		return nil // columns already added
 	}
 	return lastErr
 }
@@ -240,7 +251,7 @@ func scanStatement(s *VendorStatement) []any {
 		&s.CreatedBy, &s.CreatedAt, &s.UpdatedAt}
 }
 
-// UpsertStatement 落对账单快照（同 key 更新草稿；已确认的由逻辑层拒绝）。
+// UpsertStatement stores the statement snapshot (same key updates the draft; confirmed ones rejected by the logic layer).
 func (m *StatementModel) UpsertStatement(s *VendorStatement) error {
 	now := nowUTC()
 	if s.CreatedAt == "" {
@@ -296,7 +307,7 @@ func (m *StatementModel) Get(id int64) (*VendorStatement, error) {
 	return &s, nil
 }
 
-// GetByKey 按厂商+商户+周期取（重生成检测；不存在返回 ErrStatementNotFound）。
+// GetByKey fetches by vendor+merchant+period (regeneration detection; returns ErrStatementNotFound if absent).
 func (m *StatementModel) GetByKey(vendor string, partnerID int64, start, end string) (*VendorStatement, error) {
 	var s VendorStatement
 	err := m.db.QueryRow(
@@ -312,8 +323,9 @@ func (m *StatementModel) GetByKey(vendor string, partnerID int64, start, end str
 	return &s, nil
 }
 
-// GetForPartner 按单据 id + 合作方归属取（GP-404 合作方自助面：行级隔离，
-// 不是本人名下的单据一律视为不存在，避免跨合作方枚举）。
+// GetForPartner fetches by document id + partner ownership (GP-404 partner
+// self-service surface: row-level isolation; documents not owned by the caller
+// are treated as nonexistent to avoid cross-partner enumeration).
 func (m *StatementModel) GetForPartner(id, partnerID int64) (*VendorStatement, error) {
 	var s VendorStatement
 	err := m.db.QueryRow(`SELECT `+statementColumns+` FROM vendor_statements WHERE id = ? AND partner_id = ?`,
@@ -327,7 +339,7 @@ func (m *StatementModel) GetForPartner(id, partnerID int64) (*VendorStatement, e
 	return &s, nil
 }
 
-// ListStatements 对账单列表（vendor/partner/status 可筛，有界）。
+// ListStatements statement list (filterable by vendor/partner/status, bounded).
 func (m *StatementModel) ListStatements(vendor string, partnerID int64, status string, limit, offset int) ([]*VendorStatement, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -366,7 +378,7 @@ func (m *StatementModel) ListStatements(vendor string, partnerID int64, status s
 	return out, rows.Err()
 }
 
-// UpdateSettlement 人工录入渠道结算单金额并重算差异（确认后由逻辑层拒绝）。
+// UpdateSettlement manually enters the channel settlement amount and recomputes the difference (rejected by the logic layer after confirmation).
 func (m *StatementModel) UpdateSettlement(id, settlement, diff int64) error {
 	_, err := m.db.Exec(
 		`UPDATE vendor_statements SET settlement = ?, diff = ?, updated_at = ? WHERE id = ?`,
@@ -375,8 +387,9 @@ func (m *StatementModel) UpdateSettlement(id, settlement, diff int64) error {
 	return err
 }
 
-// ConfirmStatement 人工确认（不自动打款；先确认后不可改结算单/重生成）。
-// 确认同时清空异议标记（运营复核处理完毕）。
+// ConfirmStatement manual confirmation (no automatic payout; after confirmation
+// the settlement amount cannot be changed nor the statement regenerated).
+// Confirmation also clears the dispute flags (ops review completed).
 func (m *StatementModel) ConfirmStatement(id, by int64) error {
 	_, err := m.db.Exec(
 		`UPDATE vendor_statements SET status = 'confirmed', confirmed_by = ?, confirmed_at = ?,
@@ -386,8 +399,9 @@ func (m *StatementModel) ConfirmStatement(id, by int64) error {
 	return err
 }
 
-// DisputeStatement 合作方对差异提出异议（GP-404 结算差异处理）：状态转
-// disputed 并记录异议人与原因；已确认的单据不可异议（由逻辑层拒绝）。
+// DisputeStatement partner raises a dispute over the difference (GP-404
+// settlement difference handling): status becomes disputed and records the
+// disputer and reason; confirmed documents cannot be disputed (rejected by the logic layer).
 func (m *StatementModel) DisputeStatement(id, by int64, reason string) error {
 	_, err := m.db.Exec(
 		`UPDATE vendor_statements SET status = 'disputed', dispute_by = ?, dispute_at = ?,
@@ -397,8 +411,8 @@ func (m *StatementModel) DisputeStatement(id, by int64, reason string) error {
 	return err
 }
 
-// ClearDispute 运营复核处理异议（GP-404）：清空异议标记并回到草稿，
-// 后续由运营改结算单再确认。
+// ClearDispute ops reviews and resolves the dispute (GP-404): clears the
+// dispute flags and returns to draft; ops then updates the settlement amount and confirms.
 func (m *StatementModel) ClearDispute(id int64) error {
 	_, err := m.db.Exec(
 		`UPDATE vendor_statements SET status = 'draft', dispute_by = 0, dispute_at = '',
@@ -408,8 +422,9 @@ func (m *StatementModel) ClearDispute(id int64) error {
 	return err
 }
 
-// RecordDisputeRound 记一轮异议（GP-404 版本化留痕）：round = 该单据既有
-// 最大轮次 + 1，落异议人/理由/当时差异快照。返回本轮轮次号。
+// RecordDisputeRound records one dispute round (GP-404 versioned trace):
+// round = the document's existing max round + 1, storing the disputer, reason
+// and difference snapshot at the time. Returns this round's number.
 func (m *StatementModel) RecordDisputeRound(statementID, by int64, reason string, diff int64) (int, error) {
 	now := nowUTC()
 	var last int
@@ -431,8 +446,9 @@ func (m *StatementModel) RecordDisputeRound(statementID, by int64, reason string
 	return round, nil
 }
 
-// ResolveLatestDisputeRound 运营复核后结案最新一轮未结异议：填复核人与
-// 复核时间。返回是否命中（无未结轮次 = false，不报错）。
+// ResolveLatestDisputeRound closes the latest unresolved dispute round after
+// ops review: fills the reviewer and review time. Returns whether it matched
+// (no unresolved round = false, no error).
 func (m *StatementModel) ResolveLatestDisputeRound(statementID, by int64) (bool, error) {
 	now := nowUTC()
 	var round int
@@ -456,7 +472,7 @@ func (m *StatementModel) ResolveLatestDisputeRound(statementID, by int64) (bool,
 	return n > 0, nil
 }
 
-// ListDisputeRounds 异议轮次时间线（管理面）：按轮次升序，含未结案轮次。
+// ListDisputeRounds dispute round timeline (admin surface): ascending by round, including unresolved rounds.
 func (m *StatementModel) ListDisputeRounds(statementID int64) ([]*StatementDisputeRound, error) {
 	rows, err := m.db.Query(
 		`SELECT `+disputeRoundColumns+` FROM statement_dispute_history WHERE statement_id = ? ORDER BY round_no ASC`,
@@ -476,8 +492,9 @@ func (m *StatementModel) ListDisputeRounds(statementID int64) ([]*StatementDispu
 	return out, rows.Err()
 }
 
-// ListDifferences 结算差异清单（GP-404）：该合作方名下 diff ≠ 0 的对账单，
-// 按差异绝对值降序（先处理偏差大的周期）。vendor 过滤留空为全部厂商。
+// ListDifferences settlement difference list (GP-404): statements under the
+// partner with diff ≠ 0, sorted by absolute difference descending (handle
+// periods with larger deviation first). vendor filter left empty means all vendors.
 func (m *StatementModel) ListDifferences(partnerID int64, vendor string, limit int) ([]*VendorStatement, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -489,7 +506,7 @@ func (m *StatementModel) ListDifferences(partnerID int64, vendor string, limit i
 		q += ` AND vendor = ?`
 		args = append(args, vendor)
 	}
-	// ABS() 双方言一致；差异为零的周期不进入清单。
+	// ABS() is consistent across both dialects; periods with zero difference do not enter the list.
 	q += fmt.Sprintf(` ORDER BY ABS(diff) DESC, id DESC LIMIT %d`, limit)
 	rows, err := m.db.Query(q, args...)
 	if err != nil {
@@ -507,7 +524,7 @@ func (m *StatementModel) ListDifferences(partnerID int64, vendor string, limit i
 	return out, rows.Err()
 }
 
-// StatementPaidAggregate 周期内实付聚合（已付订单金额与单数）。
+// StatementPaidAggregate paid aggregate within the period (paid order amount and count).
 func (m *StatementModel) StatementPaidAggregate(partnerID int64, start, end string) (*StatementPaidAggregate, error) {
 	var a StatementPaidAggregate
 	err := m.db.QueryRow(
@@ -521,8 +538,9 @@ func (m *StatementModel) StatementPaidAggregate(partnerID int64, start, end stri
 	return &a, nil
 }
 
-// StatementDiscountAggregate 周期内优惠承担（GP-305 券折让：coupon_order_links
-// ⋈ order_projection，仅计已付订单，按 paid_at 归属周期）。
+// StatementDiscountAggregate discount borne within the period (GP-305 coupon
+// concession: coupon_order_links ⋈ order_projection, counting only paid
+// orders, attributed to the period by paid_at).
 func (m *StatementModel) StatementDiscountAggregate(partnerID int64, start, end string) (int64, error) {
 	var total int64
 	err := m.db.QueryRow(
@@ -537,7 +555,8 @@ func (m *StatementModel) StatementDiscountAggregate(partnerID int64, start, end 
 	return total, nil
 }
 
-// StatementRefundAggregate 周期内已执行退款冲减（EXECUTED；执行器接入前为 0）。
+// StatementRefundAggregate executed refund offsets within the period
+// (EXECUTED; 0 before the executor is wired in).
 func (m *StatementModel) StatementRefundAggregate(partnerID int64, start, end string) (int64, error) {
 	var total int64
 	err := m.db.QueryRow(
@@ -549,7 +568,7 @@ func (m *StatementModel) StatementRefundAggregate(partnerID int64, start, end st
 	return total, err
 }
 
-// StatementLineItems 对账单明细（每笔已付订单，按实付时间升序）。
+// StatementLineItems statement line items (each paid order, ascending by paid time).
 func (m *StatementModel) StatementLineItems(partnerID int64, start, end string) ([]*StatementLineItem, error) {
 	rows, err := m.db.Query(
 		`SELECT order_id, game_id, account_id, sku_id, status, amount_cents, paid_at

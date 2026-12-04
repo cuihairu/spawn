@@ -1,10 +1,11 @@
 package model
 
-// GP-402 经营分析事件域（F24）：平台级事实事件（注册/活跃/下载/付费/
-// 发奖/退款）追加写入 + 指标聚合。与战绩域（player_stats，玩家视角只读
-// 展示）明确分离：本域为经营分析数据面，仅服务端事实写入（S2S 摄入
-// event_id 幂等），金额字段一律来自产生事实的服务（账单从交易事实核对，
-// 客户端不可上报金额）。
+// GP-402 analytics event domain (F24): platform-level fact events (register/active/download/
+// payment/reward grant/refund) append-only writes + metric aggregation. Explicitly separate
+// from the player stats domain (player_stats, read-only display from the player's perspective):
+// this domain is the analytics data plane, server-side fact writes only (S2S ingestion with
+// event_id idempotency), and amount fields always come from the service that produced the fact
+// (billing reconciles against transaction facts; clients cannot report amounts).
 
 import (
 	"database/sql"
@@ -12,9 +13,10 @@ import (
 	"strings"
 )
 
-// 事件类型口径（F24）：register 注册、login 活跃（登录即活跃心跳）、
-// download 包体下载、order_paid 支付成功、refund_requested 退款请求
-// （执行器未接，EXECUTED 事件待 Courier 退款端点后补）、reward_granted 活动发奖。
+// Event type taxonomy (F24): register = registration, login = active (a login is an active
+// heartbeat), download = package download, order_paid = payment success, refund_requested =
+// refund request (executor not wired yet; the EXECUTED event waits for the Courier refund
+// endpoint), reward_granted = campaign reward grant.
 const (
 	EventRegister        = "register"
 	EventLogin           = "login"
@@ -22,8 +24,9 @@ const (
 	EventOrderPaid       = "order_paid"
 	EventRefundRequested = "refund_requested"
 	EventRewardGranted   = "reward_granted"
-	// defaultEventCurrency 平台默认币种：currency 为空（存量/未携带币种的
-	// 事件）按此归并，避免历史行与现行行在对账/总览中拆成两行。
+	// defaultEventCurrency is the platform default currency: events with an empty currency
+	// (legacy/currency-less events) are merged under it, so historical rows and current rows
+	// do not split into two rows in reconciliation/overview.
 	defaultEventCurrency = "CNY"
 )
 
@@ -32,10 +35,11 @@ var eventTypes = map[string]bool{
 	EventOrderPaid: true, EventRefundRequested: true, EventRewardGranted: true,
 }
 
-// ValidEventType 事件类型白名单（摄入侧校验，未知类型拒绝）。
+// ValidEventType is the event type allowlist (validated on ingestion; unknown types rejected).
 func ValidEventType(t string) bool { return eventTypes[t] }
 
-// AnalyticsEvent 单条平台事实事件（event_id 为幂等锚，重复摄入忽略）。
+// AnalyticsEvent is a single platform fact event (event_id is the idempotency anchor;
+// duplicate ingestion is ignored).
 type AnalyticsEvent struct {
 	EventId     string `json:"event_id"`
 	EventType   string `json:"event_type"`
@@ -44,20 +48,22 @@ type AnalyticsEvent struct {
 	ActivityId  int64  `json:"activity_id"`
 	OrderId     string `json:"order_id"`
 	AmountCents int64  `json:"amount_cents"`
-	// Currency GP-402 事实事件币种（ISO 4217，如 CNY）；仅携带金额的事件
-	// （order_paid/refund_requested/reward_granted）有值，空 = 平台默认币种。
-	// 跨境多币种 GMV 按此分桶，避免不同币种金额混算。
+	// Currency is the GP-402 fact event currency (ISO 4217, e.g. CNY); only events that carry
+	// an amount (order_paid/refund_requested/reward_granted) have a value, empty = platform default currency.
+	// Cross-border multi-currency GMV is bucketed by this, avoiding mixing amounts across currencies.
 	Currency string `json:"currency"`
-	// Channel GP-403 渠道标识（单层渠道 code，如 my-app.com 的推广渠道）。
-	// 注册/下载等事件可带渠道，用于按渠道看漏斗；空 = 未归因/自然流量。
+	// Channel is the GP-403 channel identifier (single-level channel code, e.g. a promotion
+	// channel of my-app.com). Register/download and other events may carry a channel, used for
+	// per-channel funnel views; empty = unattributed/organic traffic.
 	Channel string `json:"channel"`
-	// PartnerId GP-404 合作方归属（产生方从订单投影落定；用于合作方自助
-	// 数据面的行级隔离：只统计本人名下事件）。0 = 未标注（平台级事件）。
+	// PartnerId is the GP-404 partner attribution (the producing side settles it from the order
+	// projection; used for row-level isolation of the partner self-service data plane: only count
+	// events under the partner). 0 = unlabeled (platform-level event).
 	PartnerId  int64  `json:"partner_id"`
-	OccurredAt string `json:"occurred_at"` // RFC3339；空则由摄入侧补当前时间
+	OccurredAt string `json:"occurred_at"` // RFC3339; empty means the ingestion side fills in the current time
 }
 
-// TypeCounts 单类型计数（指标查询中间行）。
+// TypeCounts is a per-type count (intermediate row for metric queries).
 type TypeCounts struct {
 	EventType string
 	Events    int64
@@ -65,8 +71,8 @@ type TypeCounts struct {
 	Amount    int64
 }
 
-// GameTypeRow 按 (game_id, event_type) 的聚合行（合作方自助下钻明细用）；
-// Amount 只统计 order_paid（与 PartnerOverview 口径一致）。
+// GameTypeRow is an aggregation row by (game_id, event_type) (used for partner self-service
+// drill-down details); Amount counts only order_paid (consistent with PartnerOverview).
 type GameTypeRow struct {
 	GameId    string
 	EventType string
@@ -75,7 +81,7 @@ type GameTypeRow struct {
 	Amount    int64
 }
 
-// OverviewRow 经营总览行：按事件类型聚合计数/人数/金额。
+// OverviewRow is an analytics overview row: counts/users/amounts aggregated by event type.
 type OverviewRow struct {
 	From    string       `json:"from"`
 	To      string       `json:"to"`
@@ -83,24 +89,26 @@ type OverviewRow struct {
 	ByTypes []TypeCounts `json:"by_types"`
 }
 
-// DailyUserPair 留存计算输入：某日活跃的去重用户（日期取 occurred_at 前 10 位）。
+// DailyUserPair is retention computation input: distinct active users on a given day
+// (the date is the first 10 chars of occurred_at).
 type DailyUserPair struct {
 	Day    string
 	UserId int64
 }
 
-// DailyCount 按日聚合行（趋势口径）：day 为 YYYY-MM-DD，Users 只计 user_id>0
-// 的去重用户（匿名事件无用户语义）。
+// DailyCount is a per-day aggregation row (trend semantics): day is YYYY-MM-DD, Users counts
+// only distinct users with user_id>0 (anonymous events have no user semantics).
 type DailyCount struct {
 	Day    string
 	Events int64
 	Users  int64
 }
 
-// ActivityEffectRow 活动效果（F24）：按 activity_id 的事件事实口径。
-// reward_cents = reward_granted 事件上报的金额合计，即该活动发放所对应
-// 订单实付合计（活动带动 GMV / ROI 口径）；该字段不参与账单对账聚合
-// （对账只统计 order_paid / refund_requested）。
+// ActivityEffectRow is activity effect (F24): event-fact semantics by activity_id.
+// reward_cents = the total amount reported by reward_granted events, i.e. the total paid on
+// the orders corresponding to this activity's grants (activity-driven GMV / ROI semantics);
+// this field does not participate in billing reconciliation aggregation (reconciliation counts
+// only order_paid / refund_requested).
 type ActivityEffectRow struct {
 	ActivityId   int64 `json:"activity_id"`
 	Grants       int64 `json:"grants"`
@@ -108,8 +116,9 @@ type ActivityEffectRow struct {
 	RewardCents  int64 `json:"reward_cents"`
 }
 
-// ChannelEffectRow 渠道效果行（F22 渠道包追踪/归因口径，GP-403）：
-// 按渠道标识聚合注册人数与付费金额。channel 空串代表自然流量（未归因）。
+// ChannelEffectRow is a channel effect row (F22 channel package tracking/attribution semantics,
+// GP-403): registrations and paid amounts aggregated by channel identifier. An empty channel
+// string means organic traffic (unattributed).
 type ChannelEffectRow struct {
 	Channel       string `json:"channel"`
 	Registrations int64  `json:"registrations"`
@@ -117,13 +126,15 @@ type ChannelEffectRow struct {
 	PaidCents     int64  `json:"paid_cents"`
 }
 
-// ReconciliationRow 账单核对行（从交易事实核对，F24）：按游戏聚合
-// 付费/退款事件金额与笔数；与 payments 对账单（order_projection 事实）
-// 比对即可核对（两端均源自同一支付事实，事件侧仅做转发副本）。
+// ReconciliationRow is a billing reconciliation row (reconciles against transaction facts, F24):
+// paid/refund event amounts and counts aggregated by game; comparing against the payments
+// statement (order_projection facts) reconciles them (both sides derive from the same payment
+// fact; the event side is only a forwarded copy).
 type ReconciliationRow struct {
 	GameId string `json:"game_id"`
-	// Currency 币种分桶（GP-402）：空币种按平台默认 CNY 归并，多币种下按
-	// 币种拆行，避免不同币种金额混算成一个 GMV。
+	// Currency bucketing (GP-402): empty currency is merged under the platform default CNY;
+	// with multiple currencies rows split by currency, avoiding mixing amounts across currencies
+	// into one GMV.
 	Currency    string `json:"currency"`
 	PaidCount   int64  `json:"paid_count"`
 	PaidCents   int64  `json:"paid_cents"`
@@ -131,7 +142,7 @@ type ReconciliationRow struct {
 	RefundCents int64  `json:"refund_cents"`
 }
 
-// AnalyticsStore 经营分析事件仓储接口。
+// AnalyticsStore is the analytics event store interface.
 type AnalyticsStore interface {
 	CreateAnalyticsTable() error
 	IngestEvents(events []*AnalyticsEvent, now string) (int, error)
@@ -140,36 +151,40 @@ type AnalyticsStore interface {
 	ActivityEffect(activityId int64) (*ActivityEffectRow, error)
 	Reconciliation(from, to string) ([]ReconciliationRow, error)
 	ChannelEffect(from, to string, gameId string) ([]ChannelEffectRow, error)
-	// PartnerOverview 合作方自助数据（GP-404）：期间内 partner_id 命中的事件，
-	// 按事件类型聚合；gameIds 非空时再按游戏 id 收窄（合作方名下游戏清单）。
+	// PartnerOverview is partner self-service data (GP-404): events matching partner_id within
+	// the period, aggregated by event type; when gameIds is non-empty, narrow further by game id
+	// (the partner's game list).
 	PartnerOverview(from, to string, partnerID int64, gameIds []string) ([]TypeCounts, error)
-	// PartnerDailyTrend 合作方自助趋势（GP-404）：按日聚合事件量与去重用户数，
-	// 行级隔离同 PartnerOverview（gameIds 优先、partner_id 回落）。
+	// PartnerDailyTrend is partner self-service trend (GP-404): event volume and distinct user
+	// count aggregated by day, row-level isolation the same as PartnerOverview (gameIds first,
+	// fall back to partner_id).
 	PartnerDailyTrend(from, to string, partnerID int64, gameIds []string) ([]DailyCount, error)
-	// PartnerDailyActiveUsers 合作方自助留存输入：期间内某事件类型的
-	// (日期, user) 去重对，行级隔离同 PartnerOverview；eventType 传空串
-	// 表示不限事件类型（周趋势的用户去重用）。
+	// PartnerDailyActiveUsers is partner self-service retention input: distinct (date, user)
+	// pairs for a given event type within the period, row-level isolation the same as
+	// PartnerOverview; passing an empty eventType means all event types (used for deduplicating
+	// users in weekly trends).
 	PartnerDailyActiveUsers(eventType, from, to string, partnerID int64, gameIds []string) ([]DailyUserPair, error)
-	// PartnerByGame 合作方自助按游戏下钻（GP-404）：按 (game_id, event_type)
-	// 聚合事件量/去重用户数/付费金额，行级隔离同 PartnerOverview。
+	// PartnerByGame is partner self-service drill-down by game (GP-404): event volume/distinct
+	// users/paid amount aggregated by (game_id, event_type), row-level isolation the same as
+	// PartnerOverview.
 	PartnerByGame(from, to string, partnerID int64, gameIds []string) ([]GameTypeRow, error)
 }
 
 var _ AnalyticsStore = (*AnalyticsEventsModel)(nil)
 
-// AnalyticsEventsModel 经营分析事件模型；追加写 + 聚合读，连接池钳制为 1
-// （SQLite 单写者，与战绩域同款）。
+// AnalyticsEventsModel is the analytics event model; append-only writes + aggregate reads,
+// connection pool clamped to 1 (SQLite single writer, same as the player stats domain).
 type AnalyticsEventsModel struct {
 	db *sql.DB
 }
 
-// NewAnalyticsEventsModel 创建经营分析事件模型。
+// NewAnalyticsEventsModel creates the analytics event model.
 func NewAnalyticsEventsModel(db *sql.DB) *AnalyticsEventsModel {
 	db.SetMaxOpenConns(1)
 	return &AnalyticsEventsModel{db: db}
 }
 
-// CreateAnalyticsTable 建事件表（幂等；SQLite 先行，MySQL 回落）。
+// CreateAnalyticsTable creates the events table (idempotent; SQLite first, fall back to MySQL).
 func (m *AnalyticsEventsModel) CreateAnalyticsTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS platform_events (
@@ -213,9 +228,9 @@ func (m *AnalyticsEventsModel) CreateAnalyticsTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建平台事件表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create platform events table (tried both SQLite and MySQL forms): %w", err)
 		}
-		// SQLite 侧索引（IF NOT EXISTS 方言兼容）
+		// SQLite-side indexes (IF NOT EXISTS dialect-compatible)
 		for _, idx := range []string{
 			`CREATE INDEX IF NOT EXISTS idx_events_type_time ON platform_events (event_type, occurred_at)`,
 			`CREATE INDEX IF NOT EXISTS idx_events_game_time ON platform_events (game_id, occurred_at)`,
@@ -225,12 +240,12 @@ func (m *AnalyticsEventsModel) CreateAnalyticsTable() error {
 			`CREATE INDEX IF NOT EXISTS idx_events_partner_time ON platform_events (partner_id, occurred_at)`,
 		} {
 			if _, err := m.db.Exec(idx); err != nil {
-				return fmt.Errorf("创建平台事件索引失败: %w", err)
+				return fmt.Errorf("failed to create platform events index: %w", err)
 			}
 		}
 		return nil
 	}
-	// SQLite 建表成功路径同样补索引
+	// The SQLite table-creation success path also adds the indexes
 	for _, idx := range []string{
 		`CREATE INDEX IF NOT EXISTS idx_events_type_time ON platform_events (event_type, occurred_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_game_time ON platform_events (game_id, occurred_at)`,
@@ -239,11 +254,13 @@ func (m *AnalyticsEventsModel) CreateAnalyticsTable() error {
 		`CREATE INDEX IF NOT EXISTS idx_events_channel_time ON platform_events (channel, occurred_at)`,
 	} {
 		if _, err := m.db.Exec(idx); err != nil {
-			return fmt.Errorf("创建平台事件索引失败: %w", err)
+			return fmt.Errorf("failed to create platform events index: %w", err)
 		}
 	}
-	// 存量库补列（GP-403 渠道标识、GP-404 合作方归属）：CREATE TABLE IF NOT
-	// EXISTS 不会给已有表加列，故各补一次 ALTER（列已存在视为成功，不阻断启动）。
+	// Backfill columns for existing databases (GP-403 channel identifier, GP-404 partner
+	// attribution): CREATE TABLE IF NOT EXISTS does not add columns to an existing table, so add
+	// each with a single ALTER (a column that already exists is treated as success and does not
+	// block startup).
 	if err := m.migrateChannelColumn(); err != nil {
 		return err
 	}
@@ -253,17 +270,17 @@ func (m *AnalyticsEventsModel) CreateAnalyticsTable() error {
 	return m.migrateCurrencyColumn()
 }
 
-// migrateChannelColumn 为存量 platform_events 补 channel 列（幂等；
-// SQLite PRAGMA / MySQL SHOW COLUMNS 枚举，枚举失败跳过不阻断）。
+// migrateChannelColumn adds the channel column to an existing platform_events table (idempotent;
+// enumerate via SQLite PRAGMA / MySQL SHOW COLUMNS, skip on enumeration failure without blocking).
 func (m *AnalyticsEventsModel) migrateChannelColumn() error {
 	has := false
 	const name = "channel"
-	// SQLite：PRAGMA table_info（第 2 列为列名）
+	// SQLite: PRAGMA table_info (column 2 is the column name)
 	if rows, err := m.db.Query(`PRAGMA table_info(platform_events)`); err == nil {
 		has = columnPresent(rows, 1, name)
 		rows.Close()
 	} else if rows, err := m.db.Query(`SHOW COLUMNS FROM platform_events`); err == nil {
-		// MySQL：SHOW COLUMNS（第 1 列为列名）
+		// MySQL: SHOW COLUMNS (column 1 is the column name)
 		has = columnPresent(rows, 0, name)
 		rows.Close()
 	}
@@ -271,13 +288,14 @@ func (m *AnalyticsEventsModel) migrateChannelColumn() error {
 		return nil
 	}
 	if _, err := m.db.Exec(`ALTER TABLE platform_events ADD COLUMN channel VARCHAR(64) NOT NULL DEFAULT ''`); err != nil {
-		// 列已存在（并发）或方言差异：忽略，不阻断
+		// Column already exists (concurrency) or dialect difference: ignore, do not block
 	}
 	return nil
 }
 
-// migratePartnerColumn 为存量 platform_events 补 partner_id 列（GP-404 合作方
-// 自助数据面的行级隔离键；幂等，枚举失败跳过不阻断）。
+// migratePartnerColumn adds the partner_id column to an existing platform_events table (the
+// row-level isolation key of the GP-404 partner self-service data plane; idempotent, skip on
+// enumeration failure without blocking).
 func (m *AnalyticsEventsModel) migratePartnerColumn() error {
 	has := false
 	const name = "partner_id"
@@ -292,13 +310,13 @@ func (m *AnalyticsEventsModel) migratePartnerColumn() error {
 		return nil
 	}
 	if _, err := m.db.Exec(`ALTER TABLE platform_events ADD COLUMN partner_id INTEGER NOT NULL DEFAULT 0`); err != nil {
-		// 列已存在（并发）或方言差异：忽略，不阻断
+		// Column already exists (concurrency) or dialect difference: ignore, do not block
 	}
 	return nil
 }
 
-// migrateCurrencyColumn 为存量 platform_events 补 currency 列（GP-402
-// 跨境多币种 GMV；幂等，枚举失败跳过不阻断）。
+// migrateCurrencyColumn adds the currency column to an existing platform_events table (GP-402
+// cross-border multi-currency GMV; idempotent, skip on enumeration failure without blocking).
 func (m *AnalyticsEventsModel) migrateCurrencyColumn() error {
 	has := false
 	const name = "currency"
@@ -313,13 +331,13 @@ func (m *AnalyticsEventsModel) migrateCurrencyColumn() error {
 		return nil
 	}
 	if _, err := m.db.Exec(`ALTER TABLE platform_events ADD COLUMN currency VARCHAR(8) NOT NULL DEFAULT ''`); err != nil {
-		// 列已存在（并发）或方言差异：忽略，不阻断
+		// Column already exists (concurrency) or dialect difference: ignore, do not block
 	}
 	return nil
 }
 
-// columnPresent 在列枚举结果里按列名位置判断某列是否已存在。
-// nameCol 为列名列的下标（PRAGMA table_info=1，SHOW COLUMNS=0）。
+// columnPresent determines whether a column exists by its position in the column enumeration
+// result. nameCol is the index of the column-name column (PRAGMA table_info=1, SHOW COLUMNS=0).
 func columnPresent(rows *sql.Rows, nameCol int, name string) bool {
 	for rows.Next() {
 		cols, err := rows.Columns()
@@ -340,10 +358,11 @@ func columnPresent(rows *sql.Rows, nameCol int, name string) bool {
 	return false
 }
 
-// IngestEvents 批量摄入（event_id 幂等：重复整行忽略）。逐行 INSERT OR
-// IGNORE（SQLite）→ 失败回落 INSERT IGNORE（MySQL）；返回实际新增行数。
-// 事件时间空缺由调用方补 now（摄入时刻），金额域不在本层校验（S2S 事实
-// 由产生方负责，handler 侧仅做类型/字段卫生检查）。
+// IngestEvents batch ingestion (event_id idempotent: duplicates ignore the whole row). Row-by-row
+// INSERT OR IGNORE (SQLite) → on failure fall back to INSERT IGNORE (MySQL); returns the number
+// of rows actually added. Event time gaps are filled by the caller with now (ingestion time); the
+// amount domain is not validated at this layer (S2S facts are the producer's responsibility; the
+// handler side only does type/field hygiene checks).
 func (m *AnalyticsEventsModel) IngestEvents(events []*AnalyticsEvent, now string) (int, error) {
 	accepted := 0
 	for _, e := range events {
@@ -360,7 +379,7 @@ func (m *AnalyticsEventsModel) IngestEvents(events []*AnalyticsEvent, now string
 		)
 		if err != nil {
 			if !strings.Contains(err.Error(), "syntax") && !strings.Contains(err.Error(), "near") {
-				return accepted, fmt.Errorf("写入平台事件失败: %w", err)
+				return accepted, fmt.Errorf("failed to write platform event: %w", err)
 			}
 			res, err = m.db.Exec(
 				`INSERT IGNORE INTO platform_events (event_id, event_type, user_id, game_id, activity_id, order_id, amount_cents, currency, channel, partner_id, occurred_at, created_at)
@@ -368,7 +387,7 @@ func (m *AnalyticsEventsModel) IngestEvents(events []*AnalyticsEvent, now string
 				e.EventId, e.EventType, e.UserId, e.GameId, e.ActivityId, e.OrderId, e.AmountCents, e.Currency, e.Channel, e.PartnerId, occurred, now,
 			)
 			if err != nil {
-				return accepted, fmt.Errorf("写入平台事件失败: %w", err)
+				return accepted, fmt.Errorf("failed to write platform event: %w", err)
 			}
 		}
 		if n, _ := res.RowsAffected(); n == 1 {
@@ -378,8 +397,9 @@ func (m *AnalyticsEventsModel) IngestEvents(events []*AnalyticsEvent, now string
 	return accepted, nil
 }
 
-// Overview 期间内按事件类型聚合（types 空为全部已知类型；game_id 空=全站）。
-// 纯聚合 SQL 双方言一致（COUNT/SUM/CASE），金额只对携带金额的事件有意义。
+// Overview aggregates by event type within the period (empty types = all known types; empty
+// game_id = all games). Pure aggregation SQL is identical on both dialects (COUNT/SUM/CASE);
+// amounts are meaningful only for events that carry an amount.
 func (m *AnalyticsEventsModel) Overview(typesFilter []string, from, to, gameId string) ([]TypeCounts, error) {
 	q := `SELECT event_type, COUNT(*), COUNT(DISTINCT CASE WHEN user_id > 0 THEN user_id END), COALESCE(SUM(amount_cents), 0)
 		  FROM platform_events WHERE occurred_at >= ? AND occurred_at <= ?`
@@ -397,7 +417,7 @@ func (m *AnalyticsEventsModel) Overview(typesFilter []string, from, to, gameId s
 	q += ` GROUP BY event_type ORDER BY event_type`
 	rows, err := m.db.Query(q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("聚合平台事件失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate platform events: %w", err)
 	}
 	defer rows.Close()
 	out := make([]TypeCounts, 0, 8)
@@ -411,9 +431,10 @@ func (m *AnalyticsEventsModel) Overview(typesFilter []string, from, to, gameId s
 	return out, rows.Err()
 }
 
-// DailyActiveUsers 期间内某事件类型的 (日期, user) 去重对（留存计算的
-// 便携输入；日期取 occurred_at 前 10 位，RFC3339 字典序与时间序一致）。
-// user_id <= 0 的事件不参与（匿名事件无留存语义）。
+// DailyActiveUsers returns distinct (date, user) pairs for a given event type within the period
+// (portable input for retention computation; the date is the first 10 chars of occurred_at, and
+// RFC3339 lexicographic order matches chronological order). Events with user_id <= 0 do not
+// participate (anonymous events have no retention semantics).
 func (m *AnalyticsEventsModel) DailyActiveUsers(eventType, from, to string) ([]DailyUserPair, error) {
 	rows, err := m.db.Query(
 		`SELECT DISTINCT substr(occurred_at, 1, 10), user_id FROM platform_events
@@ -421,7 +442,7 @@ func (m *AnalyticsEventsModel) DailyActiveUsers(eventType, from, to string) ([]D
 		eventType, from, to,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("查询日活对失败: %w", err)
+		return nil, fmt.Errorf("failed to query daily active user pairs: %w", err)
 	}
 	defer rows.Close()
 	out := make([]DailyUserPair, 0, 64)
@@ -435,7 +456,7 @@ func (m *AnalyticsEventsModel) DailyActiveUsers(eventType, from, to string) ([]D
 	return out, rows.Err()
 }
 
-// ActivityEffect 活动效果：发奖事件事实（笔数/参与人数/奖励金额）。
+// ActivityEffect activity effect: reward event facts (count/participants/reward amount).
 func (m *AnalyticsEventsModel) ActivityEffect(activityId int64) (*ActivityEffectRow, error) {
 	row := m.db.QueryRow(
 		`SELECT COUNT(*), COUNT(DISTINCT CASE WHEN user_id > 0 THEN user_id END), COALESCE(SUM(amount_cents), 0)
@@ -444,17 +465,19 @@ func (m *AnalyticsEventsModel) ActivityEffect(activityId int64) (*ActivityEffect
 	)
 	var r ActivityEffectRow
 	if err := row.Scan(&r.Grants, &r.Participants, &r.RewardCents); err != nil {
-		return nil, fmt.Errorf("聚合活动效果失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate activity effect: %w", err)
 	}
 	r.ActivityId = activityId
 	return &r, nil
 }
 
-// Reconciliation 账单核对聚合：期间内按游戏的付费/退款事件笔数与金额。
+// Reconciliation billing reconciliation aggregation: paid/refund event counts and amounts by
+// game within the period.
 func (m *AnalyticsEventsModel) Reconciliation(from, to string) ([]ReconciliationRow, error) {
-	// GP-402 币种分桶：currency 为空（存量事件/未携带币种）按平台默认币种
-	// 归并，避免历史行与现行行拆成两行；跨境事件按各自币种单独成行，
-	// 不同币种金额不混算成一个 GMV。
+	// GP-402 currency bucketing: empty currency (legacy events/currency-less) is merged under the
+	// platform default currency, so historical rows and current rows do not split into two rows;
+	// cross-border events form rows under their own currency, and amounts across currencies are
+	// not mixed into one GMV.
 	rows, err := m.db.Query(
 		`SELECT game_id,
 			COALESCE(NULLIF(currency, ''), '`+defaultEventCurrency+`') AS currency,
@@ -469,7 +492,7 @@ func (m *AnalyticsEventsModel) Reconciliation(from, to string) ([]Reconciliation
 		from, to,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("聚合账单核对失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate reconciliation: %w", err)
 	}
 	defer rows.Close()
 	out := make([]ReconciliationRow, 0, 8)
@@ -483,11 +506,13 @@ func (m *AnalyticsEventsModel) Reconciliation(from, to string) ([]Reconciliation
 	return out, rows.Err()
 }
 
-// ChannelEffect 渠道效果（F22/GP-403）：期间内按渠道标识聚合注册人数与付费金额。
-// channel 为空串的行即自然流量（未带渠道的注册）。gameId 非空时只统计该游戏。
+// ChannelEffect channel effect (F22/GP-403): registrations and paid amounts aggregated by
+// channel identifier within the period. Rows with an empty channel string are organic traffic
+// (registrations without a channel). When gameId is non-empty only that game is counted.
 func (m *AnalyticsEventsModel) ChannelEffect(from, to string, gameId string) ([]ChannelEffectRow, error) {
-	// 聚合列必须显式起别名：ORDER BY 依赖的列名在 SQLite 里只认 AS 别名
-	// （裸 COUNT/SUM 表达式无列名，会报 no such column），MySQL 侧同理。
+	// Aggregation columns must be explicitly aliased: the column names ORDER BY depends on are
+	// only recognized as AS aliases in SQLite (bare COUNT/SUM expressions have no column name and
+	// report no such column); the same applies on MySQL.
 	q := `SELECT channel,
 			COUNT(CASE WHEN event_type = '` + EventRegister + `' THEN 1 END) AS registrations,
 			COUNT(DISTINCT CASE WHEN user_id > 0 THEN user_id END) AS users,
@@ -502,7 +527,7 @@ func (m *AnalyticsEventsModel) ChannelEffect(from, to string, gameId string) ([]
 	q += ` GROUP BY channel ORDER BY registrations DESC, channel`
 	rows, err := m.db.Query(q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("聚合渠道效果失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate channel effect: %w", err)
 	}
 	defer rows.Close()
 	out := make([]ChannelEffectRow, 0, 8)
@@ -520,17 +545,20 @@ func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
-// PartnerOverview 合作方自助数据聚合（GP-404 F12）：期间内归属命中的事件按
-// 类型聚合（注册/活跃/下载/付费）。行级隔离键二选一，优先 gameIds：
-//   - gameIds 非空（推荐）：按合作方名下游戏 id 收窄——game→partner 归属
-//     是 game-catalog 的单一事实源，注册/活跃/下载等未带 partner_id 的
-//     平台级事件也能按游戏正确归属；
-//   - 否则按 partner_id 命中（产生方落定，仅覆盖已标注归属的事件）。
+// PartnerOverview partner self-service data aggregation (GP-404 F12): events attributed within
+// the period aggregated by type (register/active/download/payment). The row-level isolation key
+// is either/or, preferring gameIds:
+//   - gameIds non-empty (recommended): narrow by the partner's game ids — game→partner
+//     attribution is the single source of truth in game-catalog, so platform-level events
+//     without partner_id such as register/active/download can also be attributed correctly by game;
+//   - otherwise match by partner_id (settled by the producer, covers only events already labeled
+//     with attribution).
 //
-// 两者皆空 → 空结果（不返回全平台数据）。
+// Both empty → empty result (do not return whole-platform data).
 //
-// 占位符口径注记（与 ChannelStats 同款坑）：本查询的 ? 只出现在 WHERE，
-// 且 gameIds 展开占位符随参数顺序 append，不先于参数文本出现。
+// Placeholder semantics note (same pitfall as ChannelStats): the ? in this query appears only in
+// WHERE, and the placeholders expanded for gameIds are appended in argument order, never
+// appearing before the argument text.
 func (m *AnalyticsEventsModel) PartnerOverview(from, to string, partnerID int64, gameIds []string) ([]TypeCounts, error) {
 	var q string
 	var args []any
@@ -558,7 +586,7 @@ func (m *AnalyticsEventsModel) PartnerOverview(from, to string, partnerID int64,
 	q += ` GROUP BY event_type ORDER BY event_type`
 	rows, err := m.db.Query(q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("聚合合作方数据失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate partner data: %w", err)
 	}
 	defer rows.Close()
 	out := make([]TypeCounts, 0, 8)
@@ -572,9 +600,11 @@ func (m *AnalyticsEventsModel) PartnerOverview(from, to string, partnerID int64,
 	return out, rows.Err()
 }
 
-// partnerScope 行级隔离 WHERE 片段：合作方名下游戏清单优先（game→partner
-// 归属单一事实源，平台级未带 partner_id 的事件也能按游戏正确归属），名下无
-// 游戏时回落 partner_id 命中；两者皆空返回 ok=false（调用方按空集处理）。
+// partnerScope is the row-level isolation WHERE fragment: the partner's game list takes
+// precedence (game→partner attribution is the single source of truth, so platform-level events
+// without partner_id can also be attributed correctly by game); when the partner has no games,
+// fall back to partner_id matching; when both are empty return ok=false (the caller treats it as
+// an empty set).
 func partnerScope(gameIds []string, partnerID int64) (string, []any, bool) {
 	if len(gameIds) > 0 {
 		args := make([]any, 0, len(gameIds))
@@ -589,9 +619,10 @@ func partnerScope(gameIds []string, partnerID int64) (string, []any, bool) {
 	return "", nil, false
 }
 
-// PartnerDailyTrend 合作方自助趋势（GP-404）：期间内按日聚合事件量与去重
-// 用户数，行级隔离与 PartnerOverview 同款（gameIds 优先、partner_id 回落）。
-// 日期取 occurred_at 前 10 位（RFC3339 定宽，字典序即时间序）。
+// PartnerDailyTrend partner self-service trend (GP-404): event volume and distinct user count
+// aggregated by day within the period, row-level isolation the same as PartnerOverview (gameIds
+// first, fall back to partner_id). The date is the first 10 chars of occurred_at (fixed-width
+// RFC3339, lexicographic order = chronological order).
 func (m *AnalyticsEventsModel) PartnerDailyTrend(from, to string, partnerID int64, gameIds []string) ([]DailyCount, error) {
 	scope, scopeArgs, ok := partnerScope(gameIds, partnerID)
 	if !ok {
@@ -606,7 +637,7 @@ func (m *AnalyticsEventsModel) PartnerDailyTrend(from, to string, partnerID int6
 		 FROM platform_events WHERE `+scope+` AND occurred_at >= ? AND occurred_at <= ?
 		 GROUP BY day ORDER BY day`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("聚合合作方趋势失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate partner trend: %w", err)
 	}
 	defer rows.Close()
 	out := make([]DailyCount, 0, 64)
@@ -620,9 +651,10 @@ func (m *AnalyticsEventsModel) PartnerDailyTrend(from, to string, partnerID int6
 	return out, rows.Err()
 }
 
-// PartnerDailyActiveUsers 合作方自助留存输入（GP-404）：期间内某事件类型的
-// (日期, user) 去重对，行级隔离与 PartnerOverview 同款。user_id <= 0 的
-// 事件不参与（匿名事件无留存语义）。eventType 传空串表示不限事件类型。
+// PartnerDailyActiveUsers partner self-service retention input (GP-404): distinct (date, user)
+// pairs for a given event type within the period, row-level isolation the same as
+// PartnerOverview. Events with user_id <= 0 do not participate (anonymous events have no
+// retention semantics). Passing an empty eventType means all event types.
 func (m *AnalyticsEventsModel) PartnerDailyActiveUsers(eventType, from, to string, partnerID int64, gameIds []string) ([]DailyUserPair, error) {
 	scope, scopeArgs, ok := partnerScope(gameIds, partnerID)
 	if !ok {
@@ -641,7 +673,7 @@ func (m *AnalyticsEventsModel) PartnerDailyActiveUsers(eventType, from, to strin
 	q += scope + ` AND occurred_at >= ? AND occurred_at <= ? ORDER BY 1, 2`
 	rows, err := m.db.Query(q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("查询合作方日活对失败: %w", err)
+		return nil, fmt.Errorf("failed to query partner daily active user pairs: %w", err)
 	}
 	defer rows.Close()
 	out := make([]DailyUserPair, 0, 64)
@@ -655,9 +687,10 @@ func (m *AnalyticsEventsModel) PartnerDailyActiveUsers(eventType, from, to strin
 	return out, rows.Err()
 }
 
-// PartnerByGame 合作方自助按游戏下钻（GP-404）：按 (game_id, event_type)
-// 聚合事件量/去重用户数/付费金额（Amount 只统计 order_paid，口径同
-// PartnerOverview），行级隔离同款（gameIds 优先、partner_id 回落）。
+// PartnerByGame partner self-service drill-down by game (GP-404): event volume/distinct
+// users/paid amount aggregated by (game_id, event_type) (Amount counts only order_paid, same
+// semantics as PartnerOverview), row-level isolation the same (gameIds first, fall back to
+// partner_id).
 func (m *AnalyticsEventsModel) PartnerByGame(from, to string, partnerID int64, gameIds []string) ([]GameTypeRow, error) {
 	scope, scopeArgs, ok := partnerScope(gameIds, partnerID)
 	if !ok {
@@ -673,7 +706,7 @@ func (m *AnalyticsEventsModel) PartnerByGame(from, to string, partnerID int64, g
 		 FROM platform_events WHERE `+scope+` AND occurred_at >= ? AND occurred_at <= ?
 		 GROUP BY game_id, event_type ORDER BY game_id, event_type`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("聚合合作方按游戏失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate partner by game: %w", err)
 	}
 	defer rows.Close()
 	out := make([]GameTypeRow, 0, 16)

@@ -15,7 +15,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// OverviewLogic 期间按事件类型聚合（漏斗/总览共用底座）。
+// OverviewLogic aggregates by event type within the period (shared base for funnel/overview).
 type OverviewLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -60,7 +60,7 @@ func (l *OverviewLogic) Overview(req *types.AnalyticsOverviewReq) (*types.Analyt
 	return &types.AnalyticsOverviewResp{From: from, To: to, GameId: req.GameId, Items: items}, nil
 }
 
-// FunnelLogic 固定漏斗：注册→活跃→下载→付费（按去重人数算转化率）。
+// FunnelLogic fixed funnel: register→active→download→paid (conversion rates by deduplicated users).
 type FunnelLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -113,9 +113,10 @@ func (l *FunnelLogic) Funnel(req *types.AnalyticsFunnelReq) (*types.AnalyticsFun
 	return &types.AnalyticsFunnelResp{From: from, To: to, GameId: req.GameId, Stages: stages}, nil
 }
 
-// RetentionLogic 留存：拉 (日期, user) 去重对，date 算术与分桶在 Go 侧
-// 完成（SQL 保持方言中立）。口径：cohort = 窗口内首次活跃日；第 N 日留存
-// = 该 cohort 在首活跃日+N 仍活跃人数 / cohort 人数。
+// RetentionLogic retention: pulls deduplicated (day, user) pairs; date arithmetic and
+// bucketing are done on the Go side (SQL stays dialect-neutral). Definition: cohort =
+// first active day within the window; day-N retention = cohort users still active on
+// first-active-day+N / cohort size.
 type RetentionLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -149,8 +150,9 @@ func (l *RetentionLogic) Retention(req *types.AnalyticsRetentionReq) (*types.Ana
 	}, nil
 }
 
-// retentionParams 留存参数归一（管理面与合作方面共用）：事件类型缺省 login
-// 且必须在已知类型内；window 缺省 7、上限 30；from/to 同 overview 口径。
+// retentionParams normalizes retention parameters (shared by the admin and partner faces):
+// event type defaults to login and must be a known type; window defaults to 7 with a max of 30;
+// from/to follow the same rules as overview.
 func retentionParams(eventType string, window int64, fromReq, toReq string) (string, int64, string, string, error) {
 	if eventType == "" {
 		eventType = model.EventLogin
@@ -171,11 +173,12 @@ func retentionParams(eventType string, window int64, fromReq, toReq string) (str
 	return eventType, window, from, to, nil
 }
 
-// computeCohorts 留存 cohort 聚合（管理面与合作方面共用同一口径）：
-// cohort = 用户窗口内首次活跃日；第 N 日留存 = cohort 在首活跃日+N 仍活跃
-// 人数 / cohort 人数。date 算术在 Go 侧完成（SQL 保持方言中立）。
+// computeCohorts retention cohort aggregation (the same definition for the admin and partner faces):
+// cohort = the user's first active day within the window; day-N retention = cohort users still
+// active on first-active-day+N / cohort size. Date arithmetic is done on the Go side
+// (SQL stays dialect-neutral).
 func computeCohorts(pairs []model.DailyUserPair, window int64) []types.AnalyticsCohortRow {
-	// user → 活跃日集合
+	// user → set of active days
 	type userDays map[string]bool
 	actives := make(map[int64]userDays)
 	for _, p := range pairs {
@@ -187,7 +190,7 @@ func computeCohorts(pairs []model.DailyUserPair, window int64) []types.Analytics
 		set[p.Day] = true
 	}
 
-	// cohort 聚合：首活跃日 → size + 各偏移活跃人数
+	// cohort aggregation: first active day → size + active users per offset
 	type cohortAgg struct {
 		size    int64
 		actives map[int]int64
@@ -241,7 +244,7 @@ func computeCohorts(pairs []model.DailyUserPair, window int64) []types.Analytics
 	return out
 }
 
-// ActivityEffectLogic 活动效果：发奖事件事实聚合。
+// ActivityEffectLogic activity effect: aggregation of reward-grant event facts.
 type ActivityEffectLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -269,8 +272,9 @@ func (l *ActivityEffectLogic) Effect(req *types.AnalyticsActivityReq) (*types.An
 	}}, nil
 }
 
-// ReconciliationLogic 账单核对（F24）：按游戏聚合付费/退款事件笔数与
-// 金额，与 payments 对账单核对（两端同源，事件侧为转发副本）。
+// ReconciliationLogic statement reconciliation (F24): aggregates paid/refund event counts and
+// amounts by game, reconciled against the payments statement (both sides share the same source;
+// the event side is a forwarded copy).
 type ReconciliationLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -304,8 +308,8 @@ func round4(v float64) float64 {
 	return float64(int64(v*10000+0.5)) / 10000
 }
 
-// ChannelEffectLogic 渠道效果（F22/GP-403）：按渠道标识聚合注册人数与
-// 付费金额；channel 空串行即自然流量（未带渠道的注册）。
+// ChannelEffectLogic channel effect (F22/GP-403): aggregates registrations and paid amount by
+// channel identifier; an empty channel string means organic traffic (registrations without a channel).
 type ChannelEffectLogic struct {
 	logx.Logger
 	ctx    context.Context

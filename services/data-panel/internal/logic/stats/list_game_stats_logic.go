@@ -24,7 +24,8 @@ func NewListGameStatsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Lis
 	}
 }
 
-// ListGameStats 按用户列战绩明细（公开读，场次降序；分页钳制与帖子列表同款）。
+// ListGameStats lists a user's game records (public read, descending by match count;
+// pagination clamping is the same as the post list).
 func (l *ListGameStatsLogic) ListGameStats(req *types.ListGameStatsReq) (*types.GameStatsResp, error) {
 	if req == nil || req.UserId <= 0 {
 		return nil, httperr.BadRequest("invalid user id")

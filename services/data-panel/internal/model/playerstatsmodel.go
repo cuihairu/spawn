@@ -11,23 +11,26 @@ import (
 	"github.com/tappi/tappi/services/data-panel/internal/types"
 )
 
-// 缓存参数：进程内 TTL+LRU（与 community 模型层同款，见
-// docs/development-guide.md「数据库集成 → 设计决策」）。
+// Cache parameters: in-process TTL+LRU (same as the community model layer, see
+// docs/development-guide.md "Database integration → design decisions").
 const (
 	defaultStatCacheTTL = 60 * time.Second
 	defaultStatCacheMax = 4096
 )
 
-// PlayerStatsModel 战绩数据访问层（MySQL/SQLite 双驱动，表结构见 CreateTable）。
-// 摄入为单调增量累加（单语句 upsert col=col+delta，并发安全、永不回退）；
-// GetGame 读进程内缓存（值副本隔离），写路径统一失效；汇总/列表走聚合查询不缓存。
-// 单实例部署 + SQLite 多连接隔离：连接池钳制为 1。
+// PlayerStatsModel is the player stats data access layer (MySQL/SQLite dual driver, table schema
+// in CreateTable). Ingestion is a monotonic incremental accumulation (single-statement upsert
+// col=col+delta, concurrency-safe, never regresses); GetGame reads the in-process cache (value
+// copy isolation), the write path invalidates uniformly; summaries/lists go through aggregate
+// queries without caching. Single-instance deployment + SQLite multi-connection isolation:
+// connection pool clamped to 1.
 type PlayerStatsModel struct {
 	db    *sql.DB
 	cache *cache.Cache[string, types.PlayerStat]
 }
 
-// PlayerStatsStore 战绩仓储接口：ServiceContext 面向接口依赖，测试可注入故障实现。
+// PlayerStatsStore is the player stats store interface: the ServiceContext depends on the
+// interface so tests can inject fault implementations.
 type PlayerStatsStore interface {
 	Record(userId int64, req *types.RecordStatReq) (*types.PlayerStat, error)
 	Summary(userId int64) (*types.StatSummary, error)
@@ -39,7 +42,8 @@ type PlayerStatsStore interface {
 
 var _ PlayerStatsStore = (*PlayerStatsModel)(nil)
 
-// NewPlayerStatsModel 创建战绩模型（缓存默认开启；连接池钳制为 1）
+// NewPlayerStatsModel creates the player stats model (cache enabled by default; connection pool
+// clamped to 1).
 func NewPlayerStatsModel(db *sql.DB) *PlayerStatsModel {
 	db.SetMaxOpenConns(1)
 	return &PlayerStatsModel{
@@ -50,8 +54,9 @@ func NewPlayerStatsModel(db *sql.DB) *PlayerStatsModel {
 
 const statColumns = "user_id, game_id, game_title, matches, wins, kills, deaths, assists, score, rank_points, last_played_at, created_at, updated_at"
 
-// CreateTable 创建战绩表（开发使用）。先尝试 SQLite 方言，失败回落
-// MySQL（与 user-service/community.CreateXxxTable 同款双格式策略）。
+// CreateTable creates the player stats table (for development). Try the SQLite dialect first,
+// fall back to MySQL on failure (the same dual-format strategy as user-service/community
+// CreateXxxTable).
 func (m *PlayerStatsModel) CreateTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS player_stats (
@@ -94,14 +99,14 @@ func (m *PlayerStatsModel) CreateTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建战绩表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create player stats table (tried both SQLite and MySQL forms): %w", err)
 		}
 	}
 
 	return nil
 }
 
-// Seed 按给定行写入战绩（演示数据与测试装载），供 SeedIfEmpty 复用。
+// Seed writes player stats for the given rows (demo data and test loading), reused by SeedIfEmpty.
 func (m *PlayerStatsModel) Seed(rows []*seedStatRow) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, row := range rows {
@@ -114,13 +119,13 @@ func (m *PlayerStatsModel) Seed(rows []*seedStatRow) error {
 			row.Matches, row.Wins, row.Kills, row.Deaths, row.Assists,
 			row.Score, row.RankPoints, row.LastPlayedAt, now, now,
 		); err != nil {
-			return fmt.Errorf("写入战绩种子失败: %w", err)
+			return fmt.Errorf("failed to write player stats seed: %w", err)
 		}
 	}
 	return nil
 }
 
-// seedStatRow 种子行（id 不外露，归属固定演示用户）。
+// seedStatRow is a seed row (id is not exposed, ownership is fixed to the demo user).
 type seedStatRow struct {
 	UserId       int64
 	GameId       string
@@ -135,11 +140,12 @@ type seedStatRow struct {
 	LastPlayedAt string
 }
 
-// SeedIfEmpty 表为空时写入内嵌演示战绩（首次启动初始化面板演示数据）。
+// SeedIfEmpty writes the embedded demo player stats when the table is empty (first-start
+// initialization of the panel demo data).
 func (m *PlayerStatsModel) SeedIfEmpty() error {
 	var count int
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM player_stats`).Scan(&count); err != nil {
-		return fmt.Errorf("统计战绩行数失败: %w", err)
+		return fmt.Errorf("failed to count player stats rows: %w", err)
 	}
 	if count > 0 {
 		return nil
@@ -174,14 +180,15 @@ const defaultStatSeed = `[
 	}
 ]`
 
-// statKey 缓存键：按 (user_id, game_id) 定位。
+// statKey is the cache key: located by (user_id, game_id).
 func statKey(userId int64, gameId string) string {
 	return fmt.Sprintf("user:%d:game:%s", userId, gameId)
 }
 
-// Record 单调增量摄入：单语句 upsert，col = col + delta；
-// game_title 非空时覆盖、空值保留存量；last_played_at 取最大值推进
-// （RFC3339 同格式字符串字典序与时间序一致）。返回更新后的完整累积行。
+// Record monotonic incremental ingestion: single-statement upsert, col = col + delta; a
+// non-empty game_title overwrites, an empty value preserves the existing one; last_played_at
+// advances to the maximum (RFC3339 same-format string lexicographic order matches chronological
+// order). Returns the complete accumulated row after the update.
 func (m *PlayerStatsModel) Record(userId int64, req *types.RecordStatReq) (*types.PlayerStat, error) {
 	playedAt := req.PlayedAt
 	if playedAt == "" {
@@ -189,8 +196,8 @@ func (m *PlayerStatsModel) Record(userId int64, req *types.RecordStatReq) (*type
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 
-	// SQLite 方言（ON CONFLICT）；失败回落 MySQL（ON DUPLICATE KEY），
-	// 与建表的双格式策略同款 try-then-fallback。
+	// SQLite dialect (ON CONFLICT); on failure fall back to MySQL (ON DUPLICATE KEY), the
+	// same try-then-fallback as the dual-format table creation.
 	query := `
 		INSERT INTO player_stats (` + statColumns + `)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -229,16 +236,17 @@ func (m *PlayerStatsModel) Record(userId int64, req *types.RecordStatReq) (*type
 				updated_at = VALUES(updated_at)
 		`
 		if _, err := m.db.Exec(query, args...); err != nil {
-			return nil, fmt.Errorf("写入战绩失败: %w", err)
+			return nil, fmt.Errorf("failed to write player stats: %w", err)
 		}
 	}
 
-	// 写后失效缓存键，回读给调用方完整累积视图
+	// Invalidate the cache key after writing, then read back the complete accumulated view
 	m.cache.Delete(statKey(userId, req.GameId))
 	return m.GetGame(userId, req.GameId)
 }
 
-// Summary 跨游戏聚合（单条聚合查询下推 SQL；无战绩返回全零汇总而非 404）。
+// Summary cross-game aggregation (a single aggregate query pushed down to SQL; no player stats
+// returns an all-zero summary rather than 404).
 func (m *PlayerStatsModel) Summary(userId int64) (*types.StatSummary, error) {
 	var (
 		totalMatches, totalWins, totalKills, totalDeaths, totalAssists, totalScore, totalRank, gameCount sql.NullInt64
@@ -251,7 +259,7 @@ func (m *PlayerStatsModel) Summary(userId int64) (*types.StatSummary, error) {
 	).Scan(&gameCount, &totalMatches, &totalWins, &totalKills, &totalDeaths, &totalAssists,
 		&totalScore, &totalRank, &lastPlayed)
 	if err != nil {
-		return nil, fmt.Errorf("聚合战绩失败: %w", err)
+		return nil, fmt.Errorf("failed to aggregate player stats: %w", err)
 	}
 
 	return &types.StatSummary{
@@ -270,11 +278,12 @@ func (m *PlayerStatsModel) Summary(userId int64) (*types.StatSummary, error) {
 	}, nil
 }
 
-// ListGames 按用户列战绩明细：场次降序、game_id 升序破并列，分页在 SQL 下推。
+// ListGames lists player stats details by user: matches descending, game_id ascending to break
+// ties, pagination pushed down to SQL.
 func (m *PlayerStatsModel) ListGames(userId, limit, offset int64) ([]types.PlayerStat, int64, error) {
 	var total int64
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM player_stats WHERE user_id = ?`, userId).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计战绩游戏数失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to count player stats games: %w", err)
 	}
 
 	rows, err := m.db.Query(
@@ -283,7 +292,7 @@ func (m *PlayerStatsModel) ListGames(userId, limit, offset int64) ([]types.Playe
 		userId, limit, offset,
 	)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询战绩列表失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to query player stats list: %w", err)
 	}
 	defer rows.Close()
 
@@ -296,16 +305,17 @@ func (m *PlayerStatsModel) ListGames(userId, limit, offset int64) ([]types.Playe
 		games = append(games, *stat)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历战绩行失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to iterate player stats rows: %w", err)
 	}
 	return games, total, nil
 }
 
-// GetGame 按 (user_id, game_id) 查单条；读缓存（值副本），未命中 ErrStatNotFound。
+// GetGame looks up a single row by (user_id, game_id); reads the cache (value copy), returns
+// ErrStatNotFound on a miss.
 func (m *PlayerStatsModel) GetGame(userId int64, gameId string) (*types.PlayerStat, error) {
 	key := statKey(userId, gameId)
 	if cached, ok := m.cache.Get(key); ok {
-		stat := cached // 值类型副本：调用方改动不回灌缓存
+		stat := cached // value-type copy: changes made by the caller are not written back to the cache
 		return &stat, nil
 	}
 
@@ -326,7 +336,8 @@ func (m *PlayerStatsModel) GetGame(userId int64, gameId string) (*types.PlayerSt
 	return stat, nil
 }
 
-// scanStat 行映射统一入口（win_rate/kd 读侧计算，4 位小数）。
+// scanStat is the unified row mapping entry point (win_rate/kd computed on the read side, 4
+// decimal places).
 func scanStat(scan func(dest ...any) error) (*types.PlayerStat, error) {
 	var s types.PlayerStat
 	if err := scan(&s.GameId, &s.GameTitle, &s.Matches, &s.Wins, &s.Kills, &s.Deaths,
@@ -338,7 +349,7 @@ func scanStat(scan func(dest ...any) error) (*types.PlayerStat, error) {
 	return &s, nil
 }
 
-// ratio 计算比率（分母为零返回 0），4 位小数截断。
+// ratio computes a ratio (returns 0 when the denominator is zero), truncated to 4 decimal places.
 func ratio(numerator, denominator int64) float64 {
 	if denominator <= 0 {
 		return 0

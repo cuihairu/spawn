@@ -8,14 +8,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTClaims JWT 载荷（与 user-service/content-service 保持一致）
+// JWTClaims is the JWT payload (kept consistent with user-service/content-service).
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth JWT 认证工具
+// Auth is the JWT authentication utility.
 type Auth struct {
 	jwtSecret []byte
 }

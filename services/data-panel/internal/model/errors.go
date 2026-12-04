@@ -2,6 +2,7 @@ package model
 
 import "errors"
 
-// 哨兵错误：HTTP 状态映射由 httperr.ErrorHandler 统一负责，
-// logic/model 层只返回语义（与 community 服务同款分工）。
+// Sentinel error: HTTP status mapping is handled uniformly by httperr.ErrorHandler,
+// the logic/model layers only return the semantics (the same split of duties as the
+// community service).
 var ErrStatNotFound = errors.New("stat not found")

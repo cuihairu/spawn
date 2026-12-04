@@ -24,7 +24,7 @@ func NewGetSummaryLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetSum
 	}
 }
 
-// GetSummary 玩家跨游戏汇总（公开读；无战绩返回全零汇总）。
+// GetSummary the player's cross-game summary (public read; returns an all-zero summary when there are no records).
 func (l *GetSummaryLogic) GetSummary(req *types.GetSummaryReq) (*types.SummaryResp, error) {
 	if req == nil || req.UserId <= 0 {
 		return nil, httperr.BadRequest("invalid user id")
