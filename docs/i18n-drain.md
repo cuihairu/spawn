@@ -28,4 +28,4 @@
 | --- | --- | --- | --- | --- |
 | 1 | `services/content-service/` (production .go files) | 29 | 84d7182 | CJK zero (exempt lines registered above); tests green; CI 46256626678 success |
 | 2 | `services/community/` (production .go files, first 40 of 53) | 40 | 6623774 | CJK zero in edited files (5 exempt lines registered above); gofmt/vet clean; full-module `-race` green; CI 46985989861 success |
-| 3 | `services/community/` rest + `services/user-service/` + `services/realtime-hub/` | 40 | PENDING | — |
+| 3 | `services/community/` rest + `services/user-service/` + `services/realtime-hub/` | 40 | 8d10723 | CJK zero in 3 dirs (184 exempt lines registered above); gofmt/vet clean; 5-module `-race` green; CI 47273121764 success |
