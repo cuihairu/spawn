@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// CommunityPost community GET /posts/:id 契约里的帖子字段（分享卡只取展示所需）。
+// CommunityPost post fields from the community GET /posts/:id contract (the share card only takes what it displays).
 type CommunityPost struct {
 	Id         int64  `json:"id"`
 	Title      string `json:"title"`
@@ -17,8 +17,8 @@ type CommunityPost struct {
 	AuthorName string `json:"author_name"`
 }
 
-// CommunityPostSummary 热帖列表项（BFF 聚合端点字段裁剪后的口径）：
-// Content 仅在网关内部用于截断出 Summary，不下发；images/tags 等大字段不接收。
+// CommunityPostSummary hot post list item (after BFF aggregation field trimming):
+// Content is only used gateway-internally to truncate a Summary and is not sent downstream; large fields such as images/tags are not accepted.
 type CommunityPostSummary struct {
 	Id           int64  `json:"id"`
 	TopicId      int64  `json:"topic_id"`
@@ -32,7 +32,7 @@ type CommunityPostSummary struct {
 	CreatedAt    string `json:"created_at"`
 }
 
-// CommunityTopicSummary 话题列表项（聚合端点裁剪口径）。
+// CommunityTopicSummary topic list item (aggregation endpoint trimmed shape).
 type CommunityTopicSummary struct {
 	Id            int64  `json:"id"`
 	Name          string `json:"name"`
@@ -58,7 +58,7 @@ func NewCommunityClient(baseURL string, timeout time.Duration) *CommunityClient 
 	}
 }
 
-// GetPost 拉帖子详情（公开接口，无鉴权）；非 200 视为错误。
+// GetPost fetches the post detail (public endpoint, no auth); a non-200 status is treated as an error.
 func (c *CommunityClient) GetPost(ctx context.Context, id int64) (*CommunityPost, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/posts/%d", c.baseURL, id), nil)
@@ -85,8 +85,8 @@ func (c *CommunityClient) GetPost(ctx context.Context, id int64) (*CommunityPost
 	return &envelope.Post, nil
 }
 
-// ListHotPosts 拉热帖列表（公开接口，无鉴权）：GET /api/v1/posts/hot。
-// 列表契约返回裸 {posts:[...], total}；非 200 视为错误。
+// ListHotPosts fetches the hot post list (public endpoint, no auth): GET /api/v1/posts/hot.
+// The list contract returns bare {posts:[...], total}; a non-200 status is treated as an error.
 func (c *CommunityClient) ListHotPosts(ctx context.Context, limit int) ([]CommunityPostSummary, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet,
@@ -114,8 +114,8 @@ func (c *CommunityClient) ListHotPosts(ctx context.Context, limit int) ([]Commun
 	return payload.Posts, nil
 }
 
-// ListTopics 拉话题列表（公开接口，无鉴权）：GET /api/v1/topics。
-// 列表契约返回裸 {topics:[...], total}；非 200 视为错误。
+// ListTopics fetches the topic list (public endpoint, no auth): GET /api/v1/topics.
+// The list contract returns bare {topics:[...], total}; a non-200 status is treated as an error.
 func (c *CommunityClient) ListTopics(ctx context.Context, limit int) ([]CommunityTopicSummary, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet,

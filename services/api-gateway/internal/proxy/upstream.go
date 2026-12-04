@@ -15,8 +15,8 @@ import (
 type Upstream struct {
 	baseURL *url.URL
 	client  *http.Client
-	// streamClient 无整体超时（拨号/握手/TLS 各自限时）：GB 级包体传输
-	// 不能受 JSON 反代的整体 Timeout 约束（GP-105 包体通道）。
+	// streamClient has no overall timeout (dial/handshake/TLS each have their own limit): a GB-scale package transfer
+	// must not be bound by the JSON reverse proxy's overall Timeout (GP-105 package channel).
 	streamClient *http.Client
 }
 
@@ -53,22 +53,21 @@ func (u *Upstream) Handler() http.HandlerFunc {
 	}
 }
 
-// HandlerFor 固定路径转发：网关路径与上游路径不同名时用它。网关的路由表
-// 全局唯一（同 method+path 重复注册会让 rest server 启动时 panic），而上游
-// 服务的对外路径由它自己决定（如 courier-adapter 与 payments 各自都把审计
-// 回读挂在 /admin/audit）；两组同名路径经网关必须各占一个域内路径
-// （/admin/courier/audit、/admin/payments/audit），转发时还原成上游路径。
+// HandlerFor forwards to a fixed path: use it when the gateway path and the upstream path differ in name. The gateway's route table
+// is globally unique (registering the same method+path twice panics the rest server at startup), whereas an upstream
+// service decides its own public path (e.g. both courier-adapter and payments mount audit read-back at /admin/audit); the two same-named paths must therefore each occupy one in-domain path
+// (/admin/courier/audit, /admin/payments/audit) through the gateway and are restored to the upstream path when forwarded.
 func (u *Upstream) HandlerFor(upstreamPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u.serveHTTPPath(w, r, upstreamPath)
 	}
 }
 
-// StreamingHandler GP-105 包体通道（合作方上传/玩家受控下载）：不缓冲请求体、
-// 不设整体超时，流式透传——受 1 MiB 缓冲与整体超时约束的 JSON 反代承载不了
-// GB 级包体。大小上限（2 GiB）与鉴权由 game-catalog 侧强制；请求体定长优先
-// （ContentLength 透传），长度未知时由 Go 降级 chunked（game-catalog 的
-// multipart 解析按流处理，不依赖定长）。
+// StreamingHandler GP-105 package channel (partner upload/player controlled download): the request body is not buffered,
+// no overall timeout is set, and bytes pass through in a stream — the JSON reverse proxy, bounded by a 1 MiB buffer and an overall timeout, cannot carry
+// a GB-scale package. The size cap (2 GiB) and auth are enforced on the game-catalog side; a fixed-length body takes priority
+// (ContentLength passthrough), and Go falls back to chunked when the length is unknown (game-catalog's multipart
+// parsing is stream-based and does not depend on a fixed length).
 func (u *Upstream) StreamingHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		u.serveHTTPStreaming(w, r)
@@ -103,25 +102,25 @@ func (u *Upstream) serveHTTPStreaming(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-// maxProxyBody 反代请求体上限：移动端请求都是小 JSON，缓冲后以定长
-// Content-Length 转发（见 serveHTTP 内说明），超限直接 413。
+// maxProxyBody caps the reverse-proxy request body: mobile requests are all small JSON and are forwarded with a fixed
+// Content-Length after buffering (see the note inside serveHTTP); exceeding it yields a 413 immediately.
 const maxProxyBody = 1 << 20 // 1 MiB
 
 func (u *Upstream) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	u.serveHTTPPath(w, r, r.URL.Path)
 }
 
-// serveHTTPPath 是反代的公共实现；upstreamPath 为上游侧路径（同名转发传
-// r.URL.Path，HandlerFor 传固定路径）。
+// serveHTTPPath is the reverse proxy's shared implementation; upstreamPath is the upstream-side path (same-name forwarding passes
+// r.URL.Path, HandlerFor passes a fixed path).
 func (u *Upstream) serveHTTPPath(w http.ResponseWriter, r *http.Request, upstreamPath string) {
 	upstreamURL := *u.baseURL
 	upstreamURL.Path = strings.TrimRight(u.baseURL.Path, "/") + upstreamPath
 	upstreamURL.RawQuery = r.URL.RawQuery
 
-	// 缓冲请求体再转发：直接转发 r.Body 时长度未知，Go 会改用 chunked 编码，
-	// 而 go-zero 上游对 chunked 请求体解析失败（user-service 实测
-	// httpx.Parse 报「field is not set」，直连同样请求带 Content-Length 正常）。
-	// 缓冲后走 *bytes.Reader → http 库自动携带定长 Content-Length。
+	// Buffer the request body before forwarding: forwarding r.Body directly leaves the length unknown, so Go switches to chunked
+	// encoding, which go-zero upstreams fail to parse (user-service empirically reports httpx.Parse
+	// "field is not set", while the identical request sent directly with Content-Length works).
+	// After buffering, a *bytes.Reader lets the http library attach a fixed-length Content-Length automatically.
 	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, maxProxyBody+1))
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, "read request body")
@@ -142,7 +141,7 @@ func (u *Upstream) serveHTTPPath(w http.ResponseWriter, r *http.Request, upstrea
 		return
 	}
 	req.Header = cloneHeader(r.Header)
-	req.Header.Del("Content-Length") // 定长由 req.ContentLength 驱动，避免双写
+	req.Header.Del("Content-Length") // the fixed length is driven by req.ContentLength; avoid writing it twice
 	req.Host = u.baseURL.Host
 
 	resp, err := u.client.Do(req)

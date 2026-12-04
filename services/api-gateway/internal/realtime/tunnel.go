@@ -1,7 +1,6 @@
-// Package realtime 网关 WS 隧道：/ws 原始字节透传至 realtime-hub。
-// 缓冲式反代（internal/proxy）带不动 WS upgrade，这里握手前后都不
-// 解析不缓冲：Hijack 客户端连接 → 原样转发请求头 → 双向 splice，
-// JWT 校验仍由 hub 在升级时完成（信任边界不变，网关只补 X-Forwarded-For）。
+// Package realtime implements the gateway WS tunnel: /ws is raw-byte passthrough to realtime-hub.
+// The buffered reverse proxy (internal/proxy) cannot carry a WS upgrade, so nothing is parsed or buffered before or after the handshake: Hijack the client connection, forward the request head verbatim, then splice both directions.
+// JWT validation is still performed by the hub at upgrade time (the trust boundary is unchanged; the gateway only adds X-Forwarded-For).
 package realtime
 
 import (
@@ -14,13 +13,13 @@ import (
 	"time"
 )
 
-// Tunnel realtime-hub 的原始透传隧道。
+// Tunnel is the raw passthrough tunnel to realtime-hub.
 type Tunnel struct {
 	hostPort    string
 	dialTimeout time.Duration
 }
 
-// NewTunnel base URL 形如 http://host:port（内网明文口径，仅支持 http）。
+// NewTunnel takes a base URL of the form http://host:port (cleartext intranet convention; only http is supported).
 func NewTunnel(baseURL string, timeout time.Duration) (*Tunnel, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
 	if err != nil {
@@ -35,8 +34,8 @@ func NewTunnel(baseURL string, timeout time.Duration) (*Tunnel, error) {
 	return &Tunnel{hostPort: u.Host, dialTimeout: timeout}, nil
 }
 
-// Handler GET /ws 原始透传。hub 不可达在 Hijack 前回 502（保留正常
-// 错误语义）；升级失败/非 WS 请求由 hub 的响应原样流回客户端。
+// Handler does raw passthrough for GET /ws. An unreachable hub returns 502 before the Hijack (preserving normal error
+// semantics); a failed upgrade or a non-WS request flows back to the client verbatim as the hub's response.
 func (t *Tunnel) Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		backend, err := net.DialTimeout("tcp", t.hostPort, t.dialTimeout)
@@ -60,26 +59,26 @@ func (t *Tunnel) Handler() http.HandlerFunc {
 			_ = backend.Close()
 			return
 		}
-		// 隧道在后台搬运，handler 立即返回（长连接不能挂在 go-zero
-		// 超时看门狗的账上）；连接已 Hijack，net/http 不再接管。
+		// The tunnel shuttles in the background and the handler returns immediately (a long-lived connection must not be charged to go-zero's
+		// timeout watchdog); the connection is already Hijacked, so net/http no longer owns it.
 		go splice(backend, clientConn, clientRW.Reader)
 	}
 }
 
-// splice 双向搬运直至任一侧关闭；请求头已写出，之后是纯字节流。
+// splice shuttles bytes both ways until either side closes; the request head has already been written, so this is a pure byte stream afterwards.
 func splice(backend net.Conn, clientConn net.Conn, clientSide io.Reader) {
 	defer backend.Close()
 	defer clientConn.Close()
 	go func() {
 		_, _ = io.Copy(backend, clientSide)
-		_ = backend.Close() // 让对向 copy 解除阻塞
+		_ = backend.Close() // unblock the copy on the other side
 	}()
 	_, _ = io.Copy(clientConn, backend)
 }
 
-// tunnelRequestHead 重写请求行与 Host，其余客户端头原样透传——
-// Connection/Upgrade/Sec-WebSocket-* 正是升级握手本体，不得剥离
-// （与缓冲反代的 hop-by-hop 剥离语义不同：本连接即最终一跳）。
+// tunnelRequestHead rewrites the request line and Host and passes all other client headers through verbatim —
+// Connection/Upgrade/Sec-WebSocket-* are the upgrade handshake itself and must not be stripped
+// (different from the buffered reverse proxy's hop-by-hop stripping: this connection is the last hop).
 func tunnelRequestHead(r *http.Request, hostPort string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s HTTP/1.1\r\n", r.Method, r.URL.RequestURI())

@@ -32,6 +32,9 @@
 | `services/payments/internal/logic/statementlogic.go` | 280 | 对账单异议复核推送文案（`您的对账单异议已复核…`） | user-visible notification content |
 | `services/payments/internal/logic/adminorderlogic.go` | 147 | `refund_requests.note` 展示值（`登记后由退款执行器经 Courier 管理面执行`） | DB-stored display value (echoed back in RefundView) |
 | `services/payments/model/orderprojectionmodel.go` | 423 | 退款流水 note 展示值 `执行完成` | DB-stored display value |
+| `services/api-gateway/internal/handler/sharelinkhandler.go` | 90 | 分享卡标题 `在 spawn 里看看这篇帖子` | user-visible share-card title (asserted by routes_share_integration_test.go:50) |
+| `services/api-gateway/internal/handler/sharelinkhandler.go` | 99 | 分享卡描述回退值 `game 社区帖子分享：打开链接回到分享的帖子。` | user-visible share-card fallback description |
+| `services/api-gateway/internal/handler/sharelinkhandler.go` | 45, 48, 49 | `shareCardPage` HTML 模板内 UI 文案 `spawn 社区` / `在 spawn 中打开` / `在浏览器中查看` | user-visible UI copy inside a raw-string template — `// i18n-keep` cannot be appended without altering rendered HTML (asserted by routes_share_integration_test.go:19); exemption registered without inline marker |
 
 ## 批次记录
 

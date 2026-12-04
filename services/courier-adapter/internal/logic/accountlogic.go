@@ -23,8 +23,9 @@ func NewAccountLogic(ctx context.Context, svcCtx *svc.ServiceContext) *AccountLo
 	return &AccountLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// Delete 注销同步（接入设计 §1.3 步骤 9）：代登录 → Courier
-// account/delete → 绑定 PENDING_DELETE（宽限期）或 UNBOUND（立即删除）。
+// Delete deregistration sync (integration design §1.3 step 9): proxy login →
+// Courier account/delete → binding PENDING_DELETE (grace period) or UNBOUND
+// (immediate deletion).
 func (l *AccountLogic) Delete(spawnGameID, authHeader string, userID int64) (*types.DeleteResultResponse, error) {
 	mapping, binding, err := l.mappingAndBinding(spawnGameID, userID)
 	if err != nil {
@@ -37,13 +38,13 @@ func (l *AccountLogic) Delete(spawnGameID, authHeader string, userID int64) (*ty
 	res, err := l.svcCtx.Courier.DeleteAccount(l.ctx, mapping.CourierGameId, mapping.Env, sess)
 	if err != nil {
 		l.Errorf("courier account/delete failed (user %d): %v", userID, err)
-		return nil, courierUpstreamError("courier 注销受理失败", err)
+		return nil, courierUpstreamError("courier account deletion request failed", err)
 	}
 	out := &types.DeleteResultResponse{Status: res.Status, CancelToken: res.CancelToken,
 		PendingDelete: res.PendingDelete, DeletedAt: res.DeletedAt}
 	switch res.Status {
 	case "DELETED":
-		// 立即删除（GUEST/宽限期=0）：绑定终态 UNBOUND，保留审计可追踪
+		// Immediate deletion (GUEST/grace period=0): binding terminal state UNBOUND, kept for audit traceability.
 		if err := l.svcCtx.Bindings.UpdateStatus(userID, model.BindingUnbound); err != nil {
 			l.Errorf("mark binding unbound failed (user %d): %v", userID, err)
 		}
@@ -59,10 +60,10 @@ func (l *AccountLogic) Delete(spawnGameID, authHeader string, userID int64) (*ty
 	return out, nil
 }
 
-// CancelDelete 宽限期撤销：Courier cancel → 绑定回 ACTIVE。
+// CancelDelete grace-period revocation: Courier cancel → binding back to ACTIVE.
 func (l *AccountLogic) CancelDelete(spawnGameID, cancelToken string, userID int64) error {
 	if cancelToken == "" {
-		return newAPIError(http.StatusBadRequest, "cancelToken 不能为空")
+		return newAPIError(http.StatusBadRequest, "cancelToken must not be empty")
 	}
 	mapping, binding, err := l.mappingAndBinding(spawnGameID, userID)
 	if err != nil {
@@ -70,7 +71,7 @@ func (l *AccountLogic) CancelDelete(spawnGameID, cancelToken string, userID int6
 	}
 	if err := l.svcCtx.Courier.CancelDelete(l.ctx, mapping.CourierGameId, mapping.Env, cancelToken); err != nil {
 		l.Errorf("courier delete cancel failed (user %d): %v", userID, err)
-		return courierUpstreamError("courier 撤销注销失败", err)
+		return courierUpstreamError("courier deletion revocation failed", err)
 	}
 	if err := l.svcCtx.Bindings.UpdateStatus(userID, model.BindingActive); err != nil {
 		l.Errorf("reactivate binding failed (user %d): %v", userID, err)
@@ -86,32 +87,33 @@ func (l *AccountLogic) mappingAndBinding(spawnGameID string, userID int64) (*mod
 	mapping, err := l.svcCtx.Mappings.Get(spawnGameID)
 	if err != nil {
 		if errors.Is(err, model.ErrMappingNotFound) {
-			return nil, nil, newAPIError(http.StatusNotFound, "游戏未接入 Courier")
+			return nil, nil, newAPIError(http.StatusNotFound, "game is not integrated with Courier")
 		}
-		return nil, nil, newAPIError(http.StatusInternalServerError, "查询映射失败")
+		return nil, nil, newAPIError(http.StatusInternalServerError, "failed to query mapping")
 	}
 	binding, err := l.svcCtx.Bindings.GetByUser(userID)
 	if err != nil {
 		if errors.Is(err, model.ErrBindingNotFound) {
-			return nil, nil, newAPIError(http.StatusNotFound, "尚未绑定 Courier 账号")
+			return nil, nil, newAPIError(http.StatusNotFound, "no Courier account bound to this account yet")
 		}
-		return nil, nil, newAPIError(http.StatusInternalServerError, "查询绑定失败")
+		return nil, nil, newAPIError(http.StatusInternalServerError, "failed to query binding")
 	}
 	return mapping, binding, nil
 }
 
-// proxyLogin 代登录（注销/撤销前取 Bearer 会话；账号为公司级，
-// 任意已接入游戏 scope 的会话即可操作注销）。
+// proxyLogin proxy login (obtains a Bearer session before deletion/revocation;
+// accounts are company-level, so any session with an integrated game scope can
+// perform deletion).
 func (l *AccountLogic) proxyLogin(mapping *model.GameMapping, binding *model.Binding, userID int64) (string, error) {
 	password, err := model.DecryptSecret(l.svcCtx.Config.Credential.Key, binding.SecretEnc)
 	if err != nil {
 		l.Errorf("decrypt courier secret failed: %v", err)
-		return "", newAPIError(http.StatusInternalServerError, "绑定凭据解密失败")
+		return "", newAPIError(http.StatusInternalServerError, "failed to decrypt binding credential")
 	}
 	sess, err := l.svcCtx.Courier.Login(l.ctx, mapping.CourierGameId, mapping.Env, binding.CourierEmail, password)
 	if err != nil {
 		l.Errorf("courier login failed (user %d game %s): %v", userID, mapping.SpawnGameId, err)
-		return "", courierUpstreamError("courier 代登录失败", err)
+		return "", courierUpstreamError("courier proxy login failed", err)
 	}
 	return sess.AccessToken, nil
 }

@@ -20,14 +20,14 @@ type GameCatalogService interface {
 	GetFeatured(ctx context.Context, limit int64) (map[string]interface{}, error)
 }
 
-// CommunityService 社区上游：分享卡跳板页拉帖子标题/摘要；首页聚合拉热帖/话题列表。
+// CommunityService is the community upstream: the share-card landing page fetches the post title/summary; the home feed aggregates the hot post/topic lists.
 type CommunityService interface {
 	GetPost(ctx context.Context, id int64) (*integration.CommunityPost, error)
 	ListHotPosts(ctx context.Context, limit int) ([]integration.CommunityPostSummary, error)
 	ListTopics(ctx context.Context, limit int) ([]integration.CommunityTopicSummary, error)
 }
 
-// ContentService 内容上游：首页聚合拉攻略列表。
+// ContentService is the content upstream: the home feed aggregates the guide list.
 type ContentService interface {
 	ListGuides(ctx context.Context, limit int) ([]integration.GuideSummary, error)
 }
@@ -38,7 +38,7 @@ type ServiceContext struct {
 	GameCatalog GameCatalogService
 	Community   CommunityService
 	Content     ContentService
-	// UploadAuth 上传入口的 JWT 本地校验；UploadStore 图片落盘配置（方案 A）。
+	// UploadAuth is the local JWT validation for the upload entry; UploadStore holds the image-on-disk config (option A).
 	UploadAuth  *upload.Validator
 	UploadStore *upload.Store
 }

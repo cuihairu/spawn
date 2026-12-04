@@ -11,14 +11,14 @@ import (
 	"github.com/tappi/tappi/pkg/resilience"
 )
 
-// GameCatalogClient BFF → game-catalog 客户端。CLN-004：读路径接入统一
-// 韧性抽象（pkg/resilience 熔断 + 确定性指数退避重试），聚合策略
-// （单上游失败降级该组）保持 logic 层语义不变。
+// GameCatalogClient BFF → game-catalog client. CLN-004: the read path uses the unified
+// resilience abstraction (pkg/resilience circuit breaker + deterministic exponential backoff retry); the aggregation
+// strategy (degrade only the affected group on a single upstream failure) keeps the same logic-layer semantics.
 type GameCatalogClient struct {
 	baseURL    string
 	httpClient *http.Client
 	breaker    *resilience.Breaker
-	sleep      func(time.Duration) // 退避休眠注入点（测试用）
+	sleep      func(time.Duration) // backoff sleep injection point (for tests)
 }
 
 func NewGameCatalogClient(baseURL string, timeout time.Duration) *GameCatalogClient {
@@ -51,7 +51,7 @@ func (c *GameCatalogClient) sleepOrTimeSleep() func(time.Duration) {
 	return time.Sleep
 }
 
-// getFeaturedOnce 单次精选游戏查询（错误按韧性分类）。
+// getFeaturedOnce performs a single featured-game query (errors classified by resilience kind).
 func (c *GameCatalogClient) getFeaturedOnce(ctx context.Context, limit int64) (map[string]interface{}, error) {
 	endpoint := fmt.Sprintf("%s/games/featured?limit=%d", c.baseURL, limit)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)

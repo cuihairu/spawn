@@ -6,12 +6,15 @@ import (
 	"errors"
 )
 
-// ErrMappingNotFound 映射不存在（游戏未接入 Courier）。
+// ErrMappingNotFound mapping does not exist (the game is not connected to
+// Courier).
 var ErrMappingNotFound = errors.New("courier game mapping not found")
 
-// Capabilities 每游戏开通能力（接入设计 §2.1：按需开通，与标签解耦；
-// 「联运」标签只作展示，永不联动本表）。Support = GP-307 售后工单
-// （Courier /v1/support/* 代登录代理）；存量行无该键 = 未开通（fail-closed）。
+// Capabilities the capabilities enabled per game (integration design §2.1:
+// enabled on demand, decoupled from tags; the "joint operation" tag is
+// display-only and never drives this table). Support = GP-307 after-sales
+// tickets (the Courier /v1/support/* delegation login proxy); existing rows
+// lacking the key = not enabled (fail-closed).
 type Capabilities struct {
 	Login    bool `json:"login"`
 	Payment  bool `json:"payment"`
@@ -19,7 +22,8 @@ type Capabilities struct {
 	Support  bool `json:"support"`
 }
 
-// GameMapping spawn_game_id ↔ (courier_game_id, env) 一一映射（GP-002）。
+// GameMapping the one-to-one mapping spawn_game_id ↔ (courier_game_id,
+// env) (GP-002).
 type GameMapping struct {
 	SpawnGameId   string
 	CourierGameId string
@@ -38,7 +42,8 @@ func NewMappingModel(db *sql.DB) *MappingModel {
 	return &MappingModel{db: db}
 }
 
-// Get 按 spawn_game_id 查映射；不存在返回 ErrMappingNotFound。
+// Get looks up the mapping by spawn_game_id; returns ErrMappingNotFound when
+// absent.
 func (m *MappingModel) Get(spawnGameID string) (*GameMapping, error) {
 	row := m.db.QueryRow(
 		`SELECT spawn_game_id, courier_game_id, env, partner_id, capabilities, created_at, updated_at
@@ -57,15 +62,17 @@ func (m *MappingModel) Get(spawnGameID string) (*GameMapping, error) {
 	return &g, nil
 }
 
-// Upsert 写入/更新映射。(courier_game_id, env) 全局唯一（scope.md），
-// 冲突时以错误返回，由调用方提示运营修正。
+// Upsert writes/updates the mapping. (courier_game_id, env) is globally
+// unique (scope.md); on conflict an error is returned so the caller can ask
+// operations to fix it.
 func (m *MappingModel) Upsert(g *GameMapping) error {
 	caps, err := encodeCapabilities(g.Capabilities)
 	if err != nil {
 		return err
 	}
 	now := nowStr()
-	// SQLite 与 MySQL 均可执行的 upsert 口径：先 UPDATE，未命中再 INSERT。
+	// Upsert convention runnable on both SQLite and MySQL: UPDATE first, and
+	// INSERT only when nothing matched.
 	res, err := m.db.Exec(
 		`UPDATE courier_game_mapping
 		 SET courier_game_id = ?, env = ?, partner_id = ?, capabilities = ?, updated_at = ?
@@ -86,7 +93,9 @@ func (m *MappingModel) Upsert(g *GameMapping) error {
 }
 
 func decodeCapabilities(raw string, out *Capabilities) error {
-	// 空值/坏值按全关处理（端点侧再以能力开关拒绝），不让坏配置打断读路径。
+	// Empty or malformed values are treated as all-off (the endpoint side
+	// rejects again via its capability switch), so a bad configuration never
+	// breaks the read path.
 	if raw == "" {
 		return nil
 	}

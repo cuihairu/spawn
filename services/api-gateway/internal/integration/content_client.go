@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// GuideSummary 攻略列表项（BFF 聚合端点字段裁剪后的口径）：
-// 仅取列表展示所需，去掉 content/tags/cover_image 等大字段。
+// GuideSummary guide list item (after BFF aggregation field trimming):
+// only what the list display needs is kept, dropping large fields such as content/tags/cover_image.
 type GuideSummary struct {
 	Id         int64  `json:"id"`
 	GameId     string `json:"game_id"`
@@ -40,9 +40,9 @@ func NewContentClient(baseURL string, timeout time.Duration) *ContentClient {
 	}
 }
 
-// ListGuides 拉已发布攻略列表（公开接口，无鉴权）：
-// GET /api/v1/guides?page=1&page_size=N，契约是 HTTP 200 + {code,message,data,total,page}
-// 业务信封，code != 200 视为业务失败。
+// ListGuides fetches the published guide list (public endpoint, no auth):
+// GET /api/v1/guides?page=1&page_size=N, contracted as HTTP 200 + a {code,message,data,total,page}
+// business envelope, where code != 200 means a business failure.
 func (c *ContentClient) ListGuides(ctx context.Context, limit int) ([]GuideSummary, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodGet,

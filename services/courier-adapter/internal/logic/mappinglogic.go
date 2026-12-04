@@ -27,22 +27,23 @@ func NewAdminLogic(ctx context.Context, svcCtx *svc.ServiceContext) *AdminLogic 
 
 var envRe = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
-// UpsertMapping 映射写入（operator/platform_admin）。scope.md：
-// (courier_game_id, env) 全局唯一；env 按字符串处理（注册表制可扩展），
-// 此处仅做形态校验（小写字母数字 ≤16）。
+// UpsertMapping mapping write (operator/platform_admin). scope.md:
+// (courier_game_id, env) is globally unique; env is handled as a string
+// (registry-driven extensibility); here we only validate the shape (lowercase
+// alphanumeric, ≤16).
 func (l *AdminLogic) UpsertMapping(req *types.UpsertMappingRequest, authHeader string, userID int64) error {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return err
 	}
 	if strings.TrimSpace(req.CourierGameId) == "" {
-		return newAPIError(http.StatusBadRequest, "courierGameId 不能为空")
+		return newAPIError(http.StatusBadRequest, "courierGameId must not be empty")
 	}
 	env := strings.TrimSpace(req.Env)
 	if env == "" {
 		env = "prod"
 	}
 	if !envRe.MatchString(env) {
-		return newAPIError(http.StatusBadRequest, "env 需为 ≤16 位小写字母数字（如 prod/staging/dev）")
+		return newAPIError(http.StatusBadRequest, "env must be ≤16 lowercase letters/digits (e.g. prod/staging/dev)")
 	}
 	m := &model.GameMapping{
 		SpawnGameId:   req.Id,
@@ -58,7 +59,7 @@ func (l *AdminLogic) UpsertMapping(req *types.UpsertMappingRequest, authHeader s
 	}
 	if err := l.svcCtx.Mappings.Upsert(m); err != nil {
 		l.Errorf("upsert mapping failed (game %s): %v", req.Id, err)
-		return newAPIError(http.StatusInternalServerError, "保存映射失败")
+		return newAPIError(http.StatusInternalServerError, "failed to save mapping")
 	}
 	if err := l.svcCtx.Audits.Insert(userID, "courier_mapping_upsert", "mapping", req.Id,
 		fmtMappingDetail(m), clientIP(l.ctx)); err != nil {
@@ -67,7 +68,7 @@ func (l *AdminLogic) UpsertMapping(req *types.UpsertMappingRequest, authHeader s
 	return nil
 }
 
-// GetMapping 映射读回（operator/platform_admin；玩家侧经能力端点感知）。
+// GetMapping mapping read-back (operator/platform_admin; players sense it via the capability endpoint).
 func (l *AdminLogic) GetMapping(spawnGameID, authHeader string) (*types.MappingResponse, error) {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return nil, err
@@ -75,9 +76,9 @@ func (l *AdminLogic) GetMapping(spawnGameID, authHeader string) (*types.MappingR
 	m, err := l.svcCtx.Mappings.Get(spawnGameID)
 	if err != nil {
 		if errors.Is(err, model.ErrMappingNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "游戏未接入 Courier")
+			return nil, newAPIError(http.StatusNotFound, "game is not integrated with Courier")
 		}
-		return nil, newAPIError(http.StatusInternalServerError, "查询映射失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query mapping")
 	}
 	return &types.MappingResponse{
 		SpawnGameId:   m.SpawnGameId,
@@ -93,15 +94,16 @@ func (l *AdminLogic) GetMapping(spawnGameID, authHeader string) (*types.MappingR
 	}, nil
 }
 
-// GetMappingInternal 映射只读查询（S2S，供 payments 解析 spawn_game_id →
-// courier scope；免角色判定，凭 X-Internal-Token 访问，GP-202 集成缺口）。
+// GetMappingInternal read-only mapping query (S2S, for payments to resolve
+// spawn_game_id → courier scope; no role check, accessed via X-Internal-Token,
+// GP-202 integration gap).
 func (l *AdminLogic) GetMappingInternal(spawnGameID string) (*types.MappingResponse, error) {
 	m, err := l.svcCtx.Mappings.Get(spawnGameID)
 	if err != nil {
 		if errors.Is(err, model.ErrMappingNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "游戏未接入 Courier")
+			return nil, newAPIError(http.StatusNotFound, "game is not integrated with Courier")
 		}
-		return nil, newAPIError(http.StatusInternalServerError, "查询映射失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query mapping")
 	}
 	return &types.MappingResponse{
 		SpawnGameId:   m.SpawnGameId,
@@ -117,14 +119,14 @@ func (l *AdminLogic) GetMappingInternal(spawnGameID string) (*types.MappingRespo
 	}, nil
 }
 
-// ListAudit 最近审计（operator/platform_admin）。
+// ListAudit recent audit logs (operator/platform_admin).
 func (l *AdminLogic) ListAudit(authHeader string) (*types.ListAuditResponse, error) {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return nil, err
 	}
 	items, err := l.svcCtx.Audits.ListRecent(50)
 	if err != nil {
-		return nil, newAPIError(http.StatusInternalServerError, "查询审计失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query audit logs")
 	}
 	out := &types.ListAuditResponse{Items: make([]types.AuditItem, 0, len(items))}
 	for _, e := range items {

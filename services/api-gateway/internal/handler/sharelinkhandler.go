@@ -13,8 +13,8 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// shareCardPage 分享卡跳板页模板：og 卡片 meta + 深链（spawn:///post/:id）
-// 与 Web 入口。相对链接（og:url / web 按钮）按网关部署域解析。
+// shareCardPage share-card landing page template: og card meta + deep link (spawn:///post/:id)
+// plus the Web entry. Relative links (og:url / web button) resolve against the gateway deployment domain.
 const shareCardPage = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -55,14 +55,14 @@ type shareCardData struct {
 	Title       string
 	Description string
 	Id          string
-	// AppURL 是 spawn:// 自定义 scheme：html/template 默认只放行
-	// http(s)/mailto 等已知 scheme（其余输出 #ZgotmplZ），这里声明为
-	// template.URL 明确信任该值（拼接逻辑见下，仅由本 handler 生成）。
+	// AppURL uses the custom spawn:// scheme: html/template only whitelists known
+	// schemes such as http(s)/mailto by default (anything else emits #ZgotmplZ), so declaring it as
+	// template.URL explicitly trusts the value (the concatenation below is produced by this handler only).
 	AppURL template.URL
 	WebURL string
 }
 
-// summary 截断帖子正文做分享卡摘要（按 rune 截断避免劈开 CJK）。
+// summary truncates the post body into a share-card excerpt (rune-based truncation to avoid splitting CJK).
 func summary(content string) string {
 	const maxRunes = 120
 	runes := []rune(strings.TrimSpace(content))
@@ -83,11 +83,11 @@ func ShareLinkHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			return
 		}
 
-		// 拉帖子详情铺满卡片；失败（下架/上游抖动）仍输出通用卡片，
-		// 深链入口不因详情不可达而失效。
+		// Fetch the post detail to fill the card; on failure (removed/upstream hiccup) still emit the generic card,
+		// so the deep link entry does not break when the detail is unreachable.
 		post, err := svcCtx.Community.GetPost(r.Context(), req.Id)
 		data := shareCardData{
-			Title:  "在 spawn 里看看这篇帖子",
+			Title:  "在 spawn 里看看这篇帖子", // i18n-keep
 			Id:     strconv.FormatInt(req.Id, 10),
 			AppURL: template.URL("spawn:///post/" + strconv.FormatInt(req.Id, 10)),
 			WebURL: "/community/posts/" + strconv.FormatInt(req.Id, 10),
@@ -96,13 +96,13 @@ func ShareLinkHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			data.Title = post.Title
 			data.Description = summary(post.Content)
 		} else {
-			data.Description = "game 社区帖子分享：打开链接回到分享的帖子。"
+			data.Description = "game 社区帖子分享：打开链接回到分享的帖子。" // i18n-keep
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		if err := tmpl.Execute(w, data); err != nil {
-			// 模板执行失败近乎不可能；兜底纯文本不吞错误
+			// A template execution failure is near impossible; the plain-text fallback must not swallow the error
 			http.Error(w, "render failed", http.StatusInternalServerError)
 		}
 	}

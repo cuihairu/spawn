@@ -19,7 +19,8 @@ import (
 )
 
 // TestAuthMiddleware_EmptyTokenArm 直调中间件：Bearer 前缀 + 空令牌 → 401
-// 「令牌不能为空」（走线后头值尾随空格被剥离，只能直调触达）。
+// 「token must not be empty」 (the wire strips the trailing space in the header
+// value, so only a direct call reaches it).
 func TestAuthMiddleware_EmptyTokenArm(t *testing.T) {
 	mw := AuthMiddleware(&svc.ServiceContext{Auth: utils.NewAuth("mw-test-secret")})
 	called := false
@@ -30,7 +31,7 @@ func TestAuthMiddleware_EmptyTokenArm(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer ")
 	mw(next)(rec, req)
 	if called || rec.Code != http.StatusUnauthorized ||
-		!strings.Contains(rec.Body.String(), "令牌不能为空") {
+		!strings.Contains(rec.Body.String(), "token must not be empty") {
 		t.Fatalf("empty token = %d called=%v body=%s", rec.Code, called, rec.Body.String())
 	}
 }

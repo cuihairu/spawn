@@ -23,8 +23,9 @@ func newAPIError(code int, message string) error {
 	return &apiError{code: code, message: message}
 }
 
-// ErrorHandler 将 logic 层 apiError 的状态码渲染为真实 HTTP 状态
-// （与 game-catalog 同款；非 apiError 保持 go-zero 默认 400 语义）。
+// ErrorHandler renders the status code of a logic-layer apiError as the real
+// HTTP status (same as game-catalog; non-apiError keeps the go-zero default
+// 400 semantics).
 func ErrorHandler(_ context.Context, err error) (int, any) {
 	var apiErr *apiError
 	if errors.As(err, &apiErr) && apiErr != nil {

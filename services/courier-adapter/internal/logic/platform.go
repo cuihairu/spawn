@@ -12,11 +12,12 @@ import (
 	"github.com/tappi/tappi/services/courier-adapter/internal/svc"
 )
 
-// 平台侧辅助：角色权威在 game-catalog（/me），用户邮箱在 user-service
-// （仅本人可见，故透传本人令牌）。适配服务不复制角色/用户数据。
+// Platform-side helpers: the role authority lives in game-catalog (/me) and
+// the user email in user-service (only visible to the owner, so the owner's own
+// token is passed through). The adapter does not duplicate role/user data.
 
-// platformClient 简单 JSON GET 客户端（token 非空时随请求携带
-// X-Internal-Token，供 S2S 端点使用）。
+// platformClient a simple JSON GET client (carries X-Internal-Token with the
+// request when token is non-empty, for S2S endpoints).
 type platformClient struct {
 	base  string
 	token string
@@ -30,7 +31,7 @@ func newPlatformClient(base string, timeoutMs int64) *platformClient {
 	return &platformClient{base: strings.TrimRight(base, "/"), hc: &http.Client{Timeout: time.Millisecond * time.Duration(timeoutMs)}}
 }
 
-// catalogClient 按配置构造（无状态，直接 new）。
+// catalogClient built from config (stateless, just new).
 func catalogClient(svcCtx *svc.ServiceContext) *platformClient {
 	return newPlatformClient(svcCtx.Config.GameCatalog.BaseURL, svcCtx.Config.GameCatalog.Timeout)
 }
@@ -39,15 +40,15 @@ func userClient(svcCtx *svc.ServiceContext) *platformClient {
 	return newPlatformClient(svcCtx.Config.UserService.BaseURL, svcCtx.Config.UserService.Timeout)
 }
 
-// paymentsClient 订单事实权威（GP-307 售后工单 orderId 归属校验）。
+// paymentsClient the order-fact authority (GP-307 after-sales ticket orderId ownership check).
 func paymentsClient(svcCtx *svc.ServiceContext) *platformClient {
 	pc := newPlatformClient(svcCtx.Config.Payments.BaseURL, svcCtx.Config.Payments.Timeout)
 	pc.token = svcCtx.Config.Payments.InternalToken
 	return pc
 }
 
-// platformRole 经 game-catalog GET /me 读取平台角色（单一事实源）。
-// 返回 (role, partnerId, error)；上游不可达或未认证时 error 非空。
+// platformRole reads the platform role via game-catalog GET /me (single source of truth).
+// Returns (role, partnerId, error); error is non-nil when the upstream is unreachable or unauthenticated.
 func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (string, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogClient(svcCtx).base+"/me", nil)
 	if err != nil {
@@ -78,20 +79,20 @@ func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader st
 	return me.Role, me.PartnerId, nil
 }
 
-// requireAdminRole 管理面角色守卫：platform_admin/operator 放行。
+// requireAdminRole admin-plane role guard: platform_admin/operator are allowed through.
 func requireAdminRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) error {
 	role, _, err := platformRole(ctx, svcCtx, authHeader)
 	if err != nil {
-		return newAPIError(http.StatusBadGateway, "角色服务不可用")
+		return newAPIError(http.StatusBadGateway, "role service unavailable")
 	}
 	if role != "platform_admin" && role != "operator" {
-		return newAPIError(http.StatusForbidden, "无权限执行该操作")
+		return newAPIError(http.StatusForbidden, "no permission to perform this action")
 	}
 	return nil
 }
 
-// fetchUserEmail 经 user-service 读取本人邮箱（透传本人令牌）。
-// 失败/为空 → 空串（调用方落占位邮箱），不阻断绑定主流程。
+// fetchUserEmail reads the user's own email via user-service (passing the user's own token through).
+// Failure/empty → empty string (the caller falls back to a placeholder email), so the binding main flow is not blocked.
 func fetchUserEmail(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string, userID int64) string {
 	url := fmt.Sprintf("%s/users/%d", userClient(svcCtx).base, userID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -122,7 +123,7 @@ func fetchUserEmail(ctx context.Context, svcCtx *svc.ServiceContext, authHeader 
 	return envelope.Data.Email
 }
 
-// placeholderEmail 无平台邮箱时的 Courier 占位（接入设计 §1.3）。
+// placeholderEmail the Courier placeholder used when there is no platform email (integration design §1.3).
 func placeholderEmail(userID int64) string {
 	return fmt.Sprintf("spawn_%d@platform.invalid", userID)
 }

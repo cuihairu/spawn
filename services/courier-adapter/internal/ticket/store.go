@@ -1,6 +1,8 @@
-// Package ticket 游戏启动票据：短期、一次性、绑定 game_id（接入设计
-// §1.3 步骤 5）。票据换发 Courier scope-bound token 后即销毁；
-// Courier token 明文只在内存短暂持有，不落盘（重启即失效，可接受）。
+// Package ticket game launch tickets: short-lived, single-use, bound to a
+// game_id (onboarding design §1.3 step 5). A ticket is destroyed right after it
+// is exchanged for a Courier scope-bound token; the Courier token plaintext is
+// only held briefly in memory and never persisted (it dies on restart, which is
+// acceptable).
 package ticket
 
 import (
@@ -15,7 +17,7 @@ import (
 
 var ErrTicketNotFound = errors.New("ticket not found or already redeemed")
 
-// Ticket 一张待兑换的启动票据。
+// Ticket is a pending launch ticket.
 type Ticket struct {
 	Token         string
 	SpawnUserID   int64
@@ -38,10 +40,12 @@ func NewStore(ttl time.Duration) *Store {
 	return &Store{ttl: ttl, items: make(map[string]*Ticket)}
 }
 
-// sweepLocked 移除已过期票据（调用方持锁）。惰性清扫：签发时顺带跑一轮，
-// 避免「过期但从未 Redeem」的票据永久驻留 map（P1-1 修复——原实现只在
-// Redeem 命中时删除单条，泄漏全部过期未兑票据）。票据短期一次性、量小，
-// O(n) 扫描可接受。
+// sweepLocked removes expired tickets (the caller must hold the lock). Lazy
+// sweeping: it runs one round alongside each Issue so a ticket that has expired
+// but was never Redeemed does not stay in the map forever (P1-1 fix -- the old
+// implementation only deleted a single ticket on a Redeem hit, leaking every
+// expired-but-never-redeemed ticket). Tickets are short-lived, single-use and
+// few, so an O(n) scan is acceptable.
 func (s *Store) sweepLocked(now time.Time) {
 	for k, t := range s.items {
 		if now.After(t.ExpiresAt) {
@@ -50,7 +54,7 @@ func (s *Store) sweepLocked(now time.Time) {
 	}
 }
 
-// Issue 签发一张票据（32B 随机 hex）。
+// Issue issues a ticket (32B random hex).
 func (s *Store) Issue(spawnUserID int64, courierGameID, env string, sess *courier.Session) (*Ticket, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -71,7 +75,8 @@ func (s *Store) Issue(spawnUserID int64, courierGameID, env string, sess *courie
 	return t, nil
 }
 
-// Redeem 一次性兑换：命中即删除（含过期清理）；未命中/过期/已兑 → ErrTicketNotFound。
+// Redeem is a one-time exchange: a hit deletes it (including expired
+// cleanup); a miss, an expired one or an already redeemed one -> ErrTicketNotFound.
 func (s *Store) Redeem(token string) (*Ticket, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

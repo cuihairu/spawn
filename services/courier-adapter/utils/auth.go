@@ -9,15 +9,15 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTClaims JWT 载荷（与 user-service/game-catalog 保持一致；令牌由
-// user-service 签发，本服务仅校验）。
+// JWTClaims the JWT payload (kept consistent with user-service/game-catalog;
+// tokens are issued by user-service and this service only verifies them).
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth JWT 校验工具
+// Auth a JWT verification helper
 type Auth struct {
 	jwtSecret []byte
 }
@@ -46,28 +46,34 @@ func (a *Auth) ParseToken(tokenString string) (*JWTClaims, error) {
 	return claims, nil
 }
 
-// WellKnownDevJWTSecret 仓库内置演示密钥（与 user-service 等共用默认值，
-// 源码可见）。用它签出的令牌可伪造任意用户：除本地开发外必须以 JWT_SECRET
-// 环境变量覆盖，启动期命中此值会大声告警（GP-004 同款口径）。
+// WellKnownDevJWTSecret the repository's built-in demo secret (shared
+// default with user-service and others, visible in source). Tokens signed
+// with it can forge any user: outside local development it must be overridden
+// by the JWT_SECRET environment variable, and hitting it at startup logs a
+// loud warning (same convention as GP-004).
 const WellKnownDevJWTSecret = "tappi-user-service-jwt-secret-key-2024"
 
-// WellKnownDevCredentialKey 内置演示绑定凭据加密密钥（源码可见）。加密的
-// 是代登录随机密码，非用户口令；除本地开发外必须以 CREDENTIAL_KEY 覆盖。
+// WellKnownDevCredentialKey the built-in demo binding credential encryption
+// key (visible in source). What is encrypted is the delegation login random
+// password, not a user password; outside local development it must be
+// overridden by CREDENTIAL_KEY.
 const WellKnownDevCredentialKey = "tappi-courier-adapter-credential-key-2026"
 
-// ValidateJWTSecret 启动期校验 JWT 密钥：空密钥（未配置）直接拒绝。
+// ValidateJWTSecret validates the JWT secret at startup: an empty secret
+// (unconfigured) is rejected outright.
 func ValidateJWTSecret(secret string) error {
 	if strings.TrimSpace(secret) == "" {
-		return errors.New("JWT 密钥未配置：校验平台令牌需要显式密钥（环境变量 JWT_SECRET）")
+		return errors.New("JWT secret not configured: an explicit secret is required to issue/verify tokens (environment variable JWT_SECRET)")
 	}
 	return nil
 }
 
-// ValidateCredentialKey 启动期校验绑定凭据加密密钥：空密钥无法安全代管
-// Courier 随机密码，直接拒绝启动。
+// ValidateCredentialKey validates the binding credential encryption key at
+// startup: an empty key cannot safely hold the Courier random password for
+// delegation, so startup is refused.
 func ValidateCredentialKey(key string) error {
 	if strings.TrimSpace(key) == "" {
-		return errors.New("凭据加密密钥未配置：自动绑定需加密保存 Courier 随机密码（环境变量 CREDENTIAL_KEY）")
+		return errors.New("credential encryption key not configured: automatic binding must store the Courier random password encrypted (environment variable CREDENTIAL_KEY)")
 	}
 	return nil
 }

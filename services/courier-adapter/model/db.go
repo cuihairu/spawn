@@ -12,11 +12,13 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// timeNow 独立变量便于测试注入（当前无时钟测试，保留接缝）。
+// timeNow is a standalone variable for test injection (there is no clock
+// test yet; the seam is kept).
 var timeNow = time.Now
 
-// Open 打开数据库连接：DSN 含 file: 或 .db 走 SQLite（开发/测试），
-// 否则 MySQL（与 game-catalog/user-service 同款探测）。
+// Open opens the database connection: a DSN containing file: or .db uses
+// SQLite (development/testing), otherwise MySQL (the same detection as
+// game-catalog/user-service).
 func Open(dataSource string) (*sql.DB, error) {
 	if strings.Contains(dataSource, "file:") || strings.Contains(dataSource, ".db") {
 		if err := ensureSQLiteDir(dataSource); err != nil {
@@ -26,8 +28,10 @@ func Open(dataSource string) (*sql.DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		// SQLite 单写者：限制单连接串行化全部访问，防并发写触发
-		// SQLITE_BUSY（P1-3 修复）；MySQL 由连接池并发（InnoDB 行锁）。
+		// SQLite single writer: restrict to a single connection to serialize
+		// all access and prevent concurrent writes from triggering
+		// SQLITE_BUSY (P1-3 fix); MySQL goes concurrent via the connection
+		// pool (InnoDB row locks).
 		db.SetMaxOpenConns(1)
 		return db, nil
 	}
@@ -52,9 +56,11 @@ func ensureSQLiteDir(dsn string) error {
 	return nil
 }
 
-// CreateTables 建库表（幂等）。映射/绑定 DDL 与接入设计 §1.2/§2.1 一致，
-// 另加 courier_secret_enc（代登录随机密码的 AES-GCM 密文，不落明文）与
-// 适配审计表（绑定/注销/能力变更写审计，GP-004 口径）。
+// CreateTables creates the tables (idempotent). The mapping/binding DDL
+// matches integration design §1.2/§2.1, plus courier_secret_enc (the AES-GCM
+// ciphertext of the delegation login random password, never stored in
+// plaintext) and the adapter audit table (binding/deletion/capability changes
+// are audited, GP-004 convention).
 func CreateTables(db *sql.DB) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS courier_game_mapping (

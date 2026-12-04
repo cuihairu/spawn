@@ -85,12 +85,12 @@ func TestNewServiceContext_PanicArms(t *testing.T) {
 	// 空 JWT 密钥 → 拒绝
 	c, _ := svcCfg(t)
 	c.Auth.JWTSecret = "  "
-	assertSvcPanic(t, c, "JWT 密钥")
+	assertSvcPanic(t, c, "JWT secret")
 
 	// 空凭据加密密钥 → 拒绝
 	c2, _ := svcCfg(t)
 	c2.Credential.Key = ""
-	assertSvcPanic(t, c2, "凭据加密密钥")
+	assertSvcPanic(t, c2, "credential encryption key")
 
 	// 库打不开（父路径是文件）→ panic
 	c3, _ := svcCfg(t)
@@ -99,7 +99,7 @@ func TestNewServiceContext_PanicArms(t *testing.T) {
 		t.Fatalf("blocker: %v", err)
 	}
 	c3.MySQL.DataSource = "file:" + blocker + "/x.db"
-	assertSvcPanic(t, c3, "连接数据库失败")
+	assertSvcPanic(t, c3, "connect database failed")
 
 	// 建表失败（只读空库：有页无业务表）→ panic
 	c4, _ := svcCfg(t)
@@ -114,7 +114,7 @@ func TestNewServiceContext_PanicArms(t *testing.T) {
 	_ = db.Close()
 	c5 := c4
 	c5.MySQL.DataSource = "file:" + roPath + "?mode=ro"
-	assertSvcPanic(t, c5, "建表失败")
+	assertSvcPanic(t, c5, "create tables failed")
 
 	// 打开成功但 Ping 失败（垃圾字节文件）→ panic
 	c7, _ := svcCfg(t)
@@ -123,12 +123,12 @@ func TestNewServiceContext_PanicArms(t *testing.T) {
 		t.Fatalf("garbage: %v", err)
 	}
 	c7.MySQL.DataSource = "file:" + garbage
-	assertSvcPanic(t, c7, "数据库连接测试失败")
+	assertSvcPanic(t, c7, "database connection test failed")
 
 	// Courier 客户端建不起来（空 base URL）→ panic
 	c6, _ := svcCfg(t)
 	c6.Courier.BaseURL = ""
-	assertSvcPanic(t, c6, "初始化 Courier 客户端失败")
+	assertSvcPanic(t, c6, "initialize Courier client failed")
 }
 
 // assertSvcPanic 断言 panic 消息含片段。

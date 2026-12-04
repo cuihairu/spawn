@@ -14,10 +14,13 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// RegisterHandlers 路由装配（手工装配，与 game-catalog 同款口径）：
-// 玩家面：POST /games/:id/session（平台 JWT）、POST /session/redeem（票据即凭证）、
-// POST /games/:id/account/delete(+ /cancel)（平台 JWT）；
-// 管理面：/admin/games/:id/mapping 读写、/admin/audit（角色经 game-catalog /me）。
+// RegisterHandlers route assembly (wired by hand, same convention as
+// game-catalog):
+// player side: POST /games/:id/session (platform JWT), POST /session/redeem (the
+// ticket itself is the credential), POST /games/:id/account/delete(+ /cancel)
+// (platform JWT);
+// admin side: /admin/games/:id/mapping read/write, /admin/audit (role resolved
+// through game-catalog /me).
 func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	auth := AuthMiddleware(svcCtx)
 
@@ -29,8 +32,9 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodPost, Path: "/games/:id/session", Handler: GameSessionHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/games/:id/account/delete", Handler: DeleteAccountHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/games/:id/account/delete/cancel", Handler: CancelDeleteHandler(svcCtx)},
-		// GP-307 售后工单（Courier SupportProvider 适配；能力按需开通，
-		// 映射 capabilities.support 未开 → 403）
+		// GP-307 after-sales support tickets (Courier SupportProvider adapter;
+		// the capability is enabled on demand — mapping capabilities.support
+		// unset -> 403)
 		{Method: http.MethodPost, Path: "/games/:id/support/tickets", Handler: CreateSupportTicketHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/games/:id/support/tickets", Handler: ListSupportTicketsHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/games/:id/support/tickets/:ticketId", Handler: SupportTicketDetailHandler(svcCtx)},
@@ -43,10 +47,11 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodPost, Path: "/session/redeem", Handler: RedeemHandler(svcCtx)},
 	})
 
-	// S2S：payments 解析 spawn_game_id → courier scope（GP-202 集成缺口：
-	// payments 调 Courier 的 X-Courier-Game-Id/Env 必须是映射后的
-	// courier_game_id+env，与客户端令牌绑定 scope 一致）。X-Internal-Token
-	// 校验在 handler 内先于 body 解析；S2S 专用不进网关反代。
+	// S2S: payments resolves spawn_game_id -> courier scope (GP-202 integration
+	// gap: the X-Courier-Game-Id/Env headers payments sends to Courier must be
+	// the mapped courier_game_id+env, matching the scope bound to the client
+	// token). X-Internal-Token is verified inside the handler before body
+	// parsing; S2S only, not behind the gateway reverse proxy.
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/internal/games/:id/mapping", Handler: InternalGetMappingHandler(svcCtx)},
 	})
@@ -59,28 +64,29 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	server.AddRoutes(rest.WithMiddleware(auth, adminRoutes...))
 }
 
-// AuthMiddleware 平台 JWT 认证（令牌由 user-service 签发，本服务仅校验；
-// 与 game-catalog middleware/auth.go 同款，另注入原始 Authorization 头供
-// 上游角色/邮箱查询透传）。
+// AuthMiddleware platform JWT auth (tokens are signed by user-service; this
+// service only verifies them; same shape as game-catalog middleware/auth.go,
+// additionally injecting the raw Authorization header so upstream role/email
+// lookups can pass it through).
 func AuthMiddleware(svcCtx *svc.ServiceContext) rest.Middleware {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
 			if !strings.HasPrefix(authHeader, "Bearer ") {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"缺少认证令牌"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"missing auth token"}`))
 				return
 			}
 			token := strings.TrimSpace(authHeader[len("Bearer "):])
 			if token == "" {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"令牌不能为空"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"token must not be empty"}`))
 				return
 			}
 			claims, err := svcCtx.Auth.ParseToken(token)
 			if err != nil {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"无效的令牌"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"invalid token"}`))
 				return
 			}
 			ctx := context.WithValue(r.Context(), "user_id", claims.UserId)
@@ -106,7 +112,7 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// authHeaderFrom 取中间件注入的原始 Authorization 头。
+// authHeaderFrom reads the raw Authorization header injected by the middleware.
 func authHeaderFrom(r *http.Request) string {
 	if v, ok := r.Context().Value("auth_header").(string); ok {
 		return v
@@ -205,10 +211,11 @@ func GetMappingHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// InternalGetMappingHandler GET /internal/games/:id/mapping（S2S，payments 用）：
-// X-Internal-Token 校验先于 body 解析；令牌未配置恒 403（fail-closed）。返回
-// courier_game_id + env，供 payments 调 Courier 时作 X-Courier-Game-Id/Env
-// 头（与客户端令牌绑定 scope 一致，GP-202 集成缺口）。
+// InternalGetMappingHandler GET /internal/games/:id/mapping (S2S, used by
+// payments): X-Internal-Token is verified before body parsing; an unset token
+// always yields 403 (fail-closed). Returns courier_game_id + env so payments can
+// send them as the X-Courier-Game-Id/Env headers when calling Courier (matching
+// the scope bound to the client token; GP-202 integration gap).
 func InternalGetMappingHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svcCtx.Config.Internal.Token == "" || r.Header.Get("X-Internal-Token") != svcCtx.Config.Internal.Token {
@@ -256,7 +263,7 @@ func ListAuditHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// --- GP-307 售后工单（Courier SupportProvider 适配代理）---
+// --- GP-307 after-sales support tickets (Courier SupportProvider adapter proxy) ---
 
 func CreateSupportTicketHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -24,8 +24,8 @@ type HomeFeedRequest struct {
 	Limit int64 `form:"limit,optional"`
 }
 
-// HomeFeed 系列是 BFF 聚合端点（GET /home/feed）的裁剪响应口径：
-// 每组仅保留列表展示所需字段，正文/图片等大字段不下发。
+// The HomeFeed family is the trimmed response shape of the BFF aggregation endpoint (GET /home/feed):
+// each group only keeps the fields needed for list display; large fields such as body/images are not sent.
 
 type HomeFeedGame struct {
 	Id         string   `json:"id"`
@@ -73,7 +73,7 @@ type HomeFeedResponse struct {
 	HotPosts      []HomeFeedPost  `json:"hot_posts"`
 	Topics        []HomeFeedTopic `json:"topics"`
 	Guides        []HomeFeedGuide `json:"guides"`
-	// Degraded 列出因上游失败被降级为空列表的分组（缺省为空数组），
-	// 聚合端点不因单一上游故障整体 5xx。
+	// Degraded lists the groups degraded to empty lists due to upstream failures (empty array by default);
+	// the aggregation endpoint does not return an overall 5xx on a single upstream failure.
 	Degraded []string `json:"degraded"`
 }

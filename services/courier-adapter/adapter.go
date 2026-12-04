@@ -27,7 +27,8 @@ func main() {
 	}
 }
 
-// run 装配并启动服务（与 game-catalog 同款口径）；启动失败以非零码退出。
+// run assembles and starts the service (same convention as game-catalog);
+// a failed start exits with a non-zero code.
 func run() error {
 	flag.Parse()
 
@@ -36,7 +37,7 @@ func run() error {
 		return fmt.Errorf("load config %s: %w", *configFile, err)
 	}
 
-	// logic 层 apiError 的状态码（404/403/502…）渲染为真实 HTTP 状态
+	// Render the status code of a logic-layer apiError (404/403/502...) as the real HTTP status.
 	httpx.SetErrorHandlerCtx(logic.ErrorHandler)
 
 	server := rest.MustNewServer(c.RestConf)
@@ -45,8 +46,9 @@ func run() error {
 	ctx := svc.NewServiceContext(c)
 	handler.RegisterHandlers(server, ctx)
 
-	// GP-303 活跃上报 outbox 重投（进程信号 ctx；客户端 nil 时 NewRelay 返回
-	// nil，不启动扫描——与 user-service/payments 同款口径）。
+	// GP-303 activity-report outbox redelivery (process-signal ctx; when the
+	// client is nil NewRelay returns nil and no scan starts — same convention
+	// as user-service/payments).
 	bgCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if ctx.ActivityRelay != nil {

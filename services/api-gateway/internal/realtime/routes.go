@@ -10,8 +10,8 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 )
 
-// RegisterRealtimeTunnelRoutes realtime-hub WS 隧道路由。BaseURL 未
-// 配置时跳过注册（hub 为可选部署，网关其余功能不受影响）。
+// RegisterRealtimeTunnelRoutes realtime-hub WS tunnel routes. Registration is skipped when
+// BaseURL is unset (the hub is an optional deployment; the rest of the gateway is unaffected).
 func RegisterRealtimeTunnelRoutes(server *rest.Server, serverCtx *svc.ServiceContext) {
 	baseURL := serverCtx.Config.Upstreams.RealtimeHub.BaseURL
 	if strings.TrimSpace(baseURL) == "" {

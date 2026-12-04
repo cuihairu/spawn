@@ -1,13 +1,19 @@
 package model
 
-// GP-303 回流判定源 outbox（本地持久化补偿）：游戏会话签发成功后向
-// promotions 上报账号×游戏活跃事实。上报先落本表再由 Relay 定时重投——
-// 活跃事实是回流人群的唯一判定源，promotions 短时不可达若即丢，玩家的
-// previous_active 会停在旧时刻，评估时缺口被高估从而**误判为回流**（错发
-// 方向），故按 outbox 口径持久化（与渠道归因 outbox 同款）。
+// GP-303 backflow decision source outbox (locally persisted compensation):
+// once a game session is issued successfully, the account × game activity
+// fact is reported to promotions. The report lands in this table first and
+// is re-dispatched on a schedule by the Relay — the activity fact is the
+// only decision source for backflow users, so if it is dropped while
+// promotions is briefly unreachable, the player's previous_active stays at
+// the stale timestamp, the gap is overestimated at evaluation time, and
+// the player is **misjudged as backflow** (wrong direction), hence it is
+// persisted on the outbox convention (same shape as the channel
+// attribution outbox).
 //
-// 重投安全性：promotions 侧活跃写入为条件推进（仅 incoming > last 才推进，
-// 乱序/重复重放 no-op），同一条事实重复上报不改变判定结果。
+// Replay safety: the promotions-side activity write advances conditionally
+// (only incoming > last advances; out-of-order/duplicate replay is a
+// no-op), so reporting the same fact twice does not change the decision.
 
 import (
 	"database/sql"
@@ -15,15 +21,17 @@ import (
 	"time"
 )
 
-// 交付状态：pending 待上报 / delivered 已上报 / dropped 重试耗尽丢弃（留痕
-// 可审计，不永久占队）。
+// Delivery status: pending awaiting report / delivered reported / dropped
+// after retries are exhausted (kept as an auditable trace, never occupying
+// the queue permanently).
 const (
 	ActivityOutboxPending   = "pending"
 	ActivityOutboxDelivered = "delivered"
 	ActivityOutboxDropped   = "dropped"
 )
 
-// ActivityOutboxRow 单条活跃上报意图（payload 为上报请求体 JSON）。
+// ActivityOutboxRow a single player activity report intent (payload is the
+// JSON report request body).
 type ActivityOutboxRow struct {
 	Id          int64  `json:"id"`
 	ActKey      string `json:"act_key"`
@@ -46,7 +54,7 @@ func scanActivityOutbox(r *ActivityOutboxRow) []any {
 		&r.Status, &r.Attempts, &r.LastError, &r.NextRetryAt, &r.DeliveredAt, &r.CreatedAt}
 }
 
-// ActivityOutboxModel 活跃上报 outbox 数据访问。
+// ActivityOutboxModel player activity report outbox data access.
 type ActivityOutboxModel struct {
 	db *sql.DB
 }
@@ -89,13 +97,15 @@ func (m *ActivityOutboxModel) CreateTables() error {
 		KEY idx_activity_outbox_retry (status, next_retry_at)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 	if err2 != nil {
-		return fmt.Errorf("创建活跃上报 outbox 表失败（尝试了 SQLite 和 MySQL 格式）: %v", err2)
+		return fmt.Errorf("failed to create player activity outbox table (tried both SQLite and MySQL forms): %v", err2)
 	}
 	return nil
 }
 
-// Enqueue 活跃上报意图入队（幂等：act_key 唯一，重复入队忽略，不重置既有
-// 的失败退避/尝试计数）。nextRetryAt 为同步首投失败后最早可重投时间。
+// Enqueue enqueues a player activity report intent (idempotent: act_key is
+// unique, duplicates are ignored, and the existing failure backoff / attempt
+// count is not reset). nextRetryAt is the earliest time a retry may start
+// after the synchronous first delivery fails.
 func (m *ActivityOutboxModel) Enqueue(actKey, accountID, gameID, activeAt, payload, nextRetryAt string) error {
 	now := nowRFC3339()
 	_, err := m.db.Exec(
@@ -115,7 +125,8 @@ func (m *ActivityOutboxModel) Enqueue(actKey, accountID, gameID, activeAt, paylo
 	return nil
 }
 
-// ListRetry 到期待上报行（pending 且 next_retry_at <= now，按 id 升序，有界）。
+// ListRetry returns rows due for reporting (pending with next_retry_at <=
+// now, ascending by id, bounded).
 func (m *ActivityOutboxModel) ListRetry(now string, limit int) ([]*ActivityOutboxRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -138,7 +149,8 @@ func (m *ActivityOutboxModel) ListRetry(now string, limit int) ([]*ActivityOutbo
 	return out, rows.Err()
 }
 
-// MarkDelivered 上报受理（幂等：仅 pending → delivered 转移）。
+// MarkDelivered report accepted (idempotent: only the pending → delivered
+// transition).
 func (m *ActivityOutboxModel) MarkDelivered(actKey, at string) error {
 	_, err := m.db.Exec(
 		`UPDATE player_activity_outbox SET status = ?, delivered_at = ? WHERE act_key = ? AND status = ?`,
@@ -147,7 +159,8 @@ func (m *ActivityOutboxModel) MarkDelivered(actKey, at string) error {
 	return err
 }
 
-// MarkFailed 记一次重投失败：attempts 覆盖，按调用方给的退避时间定下次重投。
+// MarkFailed records one re-dispatch failure: attempts is overwritten, and
+// the next retry time comes from the caller-supplied backoff.
 func (m *ActivityOutboxModel) MarkFailed(actKey string, attempts int, lastErr, nextRetryAt string) error {
 	_, err := m.db.Exec(
 		`UPDATE player_activity_outbox SET attempts = ?, last_error = ?, next_retry_at = ? WHERE act_key = ? AND status = ?`,
@@ -156,7 +169,8 @@ func (m *ActivityOutboxModel) MarkFailed(actKey string, attempts int, lastErr, n
 	return err
 }
 
-// MarkDropped 重试耗尽：置 dropped 留痕（不再重投，审计可查）。
+// MarkDropped retries exhausted: mark dropped and keep the trace (no more
+// re-dispatch, still auditable).
 func (m *ActivityOutboxModel) MarkDropped(actKey string, attempts int, lastErr string) error {
 	_, err := m.db.Exec(
 		`UPDATE player_activity_outbox SET status = ?, attempts = ?, last_error = ? WHERE act_key = ?`,
@@ -165,8 +179,9 @@ func (m *ActivityOutboxModel) MarkDropped(actKey string, attempts int, lastErr s
 	return err
 }
 
-// Prune 清理已终态行：delivered 按 delivered_at，dropped 按 created_at
-// （两者都早于 before 删除），返回删除行数。
+// Prune cleans up rows already in a terminal state: delivered by
+// delivered_at, dropped by created_at (both removed when earlier than
+// before); returns the number of rows deleted.
 func (m *ActivityOutboxModel) Prune(before string) (int64, error) {
 	res, err := m.db.Exec(
 		`DELETE FROM player_activity_outbox WHERE (status = ? AND delivered_at <> '' AND delivered_at < ?) OR (status = ? AND created_at < ?)`,

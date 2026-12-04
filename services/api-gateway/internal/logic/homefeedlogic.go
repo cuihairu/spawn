@@ -11,11 +11,11 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// homeFeedLimit 边界：缺省每组 5 条，上限 20（一屏聚合的合理上界）。
+// homeFeedLimit bounds: default 5 per group, max 20 (a reasonable upper bound for one screen of aggregation).
 const (
 	homeFeedDefaultLimit = 5
 	homeFeedMaxLimit     = 20
-	// homeFeedSummaryRunes 热帖摘要截断长度（列表展示口径，全文仍以帖子详情为准）。
+	// homeFeedSummaryRunes hot post summary truncation length (list display shape; the full text still comes from post detail).
 	homeFeedSummaryRunes = 60
 )
 
@@ -33,9 +33,9 @@ func NewHomeFeedLogic(ctx context.Context, svcCtx *svc.ServiceContext) *HomeFeed
 	}
 }
 
-// HomeFeed BFF 第二阶段聚合端点：一次请求并发拉取精选游戏 / 热帖 / 话题 / 攻略
-// 四个列表，逐组做字段裁剪（正文、图片等大字段不下发，正文仅截断出摘要）。
-// 单个上游失败只降级该组为空列表并记入 degraded，不做整体 5xx。
+// HomeFeed BFF phase-two aggregation endpoint: one request concurrently fetches the four
+// lists (featured games / hot posts / topics / guides), trimming fields per group (large fields such as body and images are not sent; the body is only truncated into a summary).
+// A single upstream failure only degrades that group to an empty list and records it in degraded; it does not cause an overall 5xx.
 func (l *HomeFeedLogic) HomeFeed(req *types.HomeFeedRequest) (*types.HomeFeedResponse, error) {
 	limit := req.Limit
 	if limit <= 0 {
@@ -146,8 +146,8 @@ func (l *HomeFeedLogic) HomeFeed(req *types.HomeFeedRequest) (*types.HomeFeedRes
 	return resp, nil
 }
 
-// homeFeedGameFromRaw 从精选游戏原始 JSON（map）里挑裁剪字段；
-// 非 map 条目跳过而不是让整组失败。
+// homeFeedGameFromRaw picks the trimmed fields from the raw featured-game JSON (map);
+// non-map entries are skipped rather than failing the whole group.
 func homeFeedGameFromRaw(raw interface{}) (types.HomeFeedGame, bool) {
 	m, ok := raw.(map[string]interface{})
 	if !ok {
@@ -177,7 +177,7 @@ func stringSliceFromRaw(raw interface{}) []string {
 	return out
 }
 
-// summarizeForFeed 把帖子正文压成单行截断摘要；空正文返回空串。
+// summarizeForFeed compresses post content into a single-line truncated summary; an empty body returns an empty string.
 func summarizeForFeed(content string) string {
 	oneLine := strings.Join(strings.Fields(content), " ")
 	runes := []rune(oneLine)

@@ -9,10 +9,10 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 )
 
-// RegisterPromotionsRoutes GP-301 活动/促销配置服务反代（BFF：mobile 统一
-// 入口）。活动配置管理面均为小 JSON，走普通反代；Authorization 头透传，
-// 鉴权与角色在 promotions 侧（经 game-catalog /me 权威判定）。未配置上游
-// 则不注册路由，网关其余功能不受影响。
+// RegisterPromotionsRoutes GP-301 activity/promotions config service reverse proxy (BFF: unified mobile
+// entry). The activity-config admin surfaces are all small JSON and go through the plain reverse proxy; the Authorization header is passed through,
+// with auth and roles enforced on the promotions side (authoritatively re-checked via game-catalog /me). When no upstream is configured,
+// no routes are registered and the rest of the gateway is unaffected.
 func RegisterPromotionsRoutes(server *rest.Server, serverCtx *svc.ServiceContext) {
 	cfg := serverCtx.Config.Upstreams.Promotions
 	if cfg.BaseURL == "" {
@@ -26,7 +26,7 @@ func RegisterPromotionsRoutes(server *rest.Server, serverCtx *svc.ServiceContext
 	h := upstream.Handler()
 
 	server.AddRoutes([]rest.Route{
-		// 活动配置管理面：状态机 draft→published→disabled→revise + 版本快照。
+		// Activity-config admin surface: state machine draft→published→disabled→revise + version snapshots.
 		{Method: http.MethodPost, Path: "/admin/activities", Handler: h},
 		{Method: http.MethodPut, Path: "/admin/activities/:id", Handler: h},
 		{Method: http.MethodPost, Path: "/admin/activities/:id/publish", Handler: h},
@@ -36,11 +36,11 @@ func RegisterPromotionsRoutes(server *rest.Server, serverCtx *svc.ServiceContext
 		{Method: http.MethodGet, Path: "/admin/activities/:id", Handler: h},
 		{Method: http.MethodGet, Path: "/admin/activities/:id/versions", Handler: h},
 		{Method: http.MethodGet, Path: "/admin/activity-audit", Handler: h},
-		// GP-302 奖励发放账本查询。/internal/reward-evaluations 为 payments
-		// S2S 专用（HMAC 签名），不进网关。
+		// GP-302 reward-grant ledger query. /internal/reward-evaluations is payments
+		// S2S-only (HMAC-signed) and does not go through the gateway.
 		{Method: http.MethodGet, Path: "/admin/reward-grants", Handler: h},
-		// GP-304 礼包：管理面 + 玩家侧展示/领取/我的领取。核销回调
-		// /internal/gift-pack-redemptions 为游戏服 S2S（HMAC），不进网关。
+		// GP-304 gift packs: admin surface + player-side display/claim/my claims. The redemption callback
+		// /internal/gift-pack-redemptions is game-server S2S (HMAC) and does not go through the gateway.
 		{Method: http.MethodPost, Path: "/admin/gift-packs", Handler: h},
 		{Method: http.MethodPut, Path: "/admin/gift-packs/:id", Handler: h},
 		{Method: http.MethodPost, Path: "/admin/gift-packs/:id/publish", Handler: h},
@@ -56,9 +56,8 @@ func RegisterPromotionsRoutes(server *rest.Server, serverCtx *svc.ServiceContext
 		{Method: http.MethodGet, Path: "/gift-packs/:id", Handler: h},
 		{Method: http.MethodPost, Path: "/gift-packs/:id/claim", Handler: h},
 		{Method: http.MethodGet, Path: "/gift-claims/me", Handler: h},
-		// GP-301 运行时消费：玩家侧活动列表（公开读，仅全体人群展示摘要）。
-		// /internal/games/:gameId/activities 为游戏服 S2S（X-Internal-Token），
-		// 不进网关。
+		// GP-301 runtime consumption: player-side activity list (public read, summary shown for all audiences only).
+		// /internal/games/:gameId/activities is game-server S2S (X-Internal-Token) and does not go through the gateway.
 		{Method: http.MethodGet, Path: "/games/:gameId/activities", Handler: h},
 	})
 }

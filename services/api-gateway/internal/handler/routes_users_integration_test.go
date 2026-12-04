@@ -112,7 +112,7 @@ func TestRoutes_Register(t *testing.T) {
 	if got.status != http.StatusOK {
 		t.Fatalf("taken status = %d, want 200 信封", got.status)
 	}
-	if got.json["code"] != float64(409) || got.json["message"] != "用户名已被占用" {
+	if got.json["code"] != float64(409) || got.json["message"] != "username already exists" {
 		t.Fatalf("taken envelope = %#v", got.json)
 	}
 }

@@ -34,8 +34,9 @@ func main() {
 	}
 }
 
-// run 装配并启动网关；配置加载失败以错误返回（替代原先的 MustLoad panic），
-// 使 main 能以非零退出码结束。服务器启动后阻塞直至进程退出。
+// run assembles and starts the gateway; a config load failure is returned as
+// an error (replacing the former MustLoad panic) so main can exit non-zero.
+// The server blocks until the process exits after startup.
 func run() error {
 	flag.Parse()
 

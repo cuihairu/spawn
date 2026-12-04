@@ -4,8 +4,9 @@ import (
 	"database/sql"
 )
 
-// AuditEntry 适配域审计（GP-004 口径的适配侧最小实现）：
-// 绑定/解绑/注销同步/映射与能力变更均落审计。
+// AuditEntry adapter-domain audit log (minimal adapter-side implementation of
+// the GP-004 convention): binding/unbinding/deletion sync, mapping, and
+// capability changes are all recorded.
 type AuditEntry struct {
 	ID           int64  `json:"id"`
 	ActorID      int64  `json:"actorId"`
@@ -34,7 +35,8 @@ func (m *AuditModel) Insert(actorID int64, action, resourceType, resourceID, det
 	return err
 }
 
-// ListRecent 最近 limit 条（管理面只读）。limit<=0 或超上限按默认/上限处理。
+// ListRecent returns the most recent limit entries (read-only for the
+// admin console). limit<=0 or above the cap falls back to the default/cap.
 func (m *AuditModel) ListRecent(limit int) ([]AuditEntry, error) {
 	if limit <= 0 {
 		limit = 20

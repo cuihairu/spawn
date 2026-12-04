@@ -1,6 +1,7 @@
-// Package courier Courier 网关客户端（identity 域，契约 Frozen：
-// scope v1 / auth v1.1）。只做 header 注入（X-Courier-Game-Id /
-// X-Courier-Env），scope 一律不进 URL/payload；不 fork 契约、不重签 token。
+// Package courier Courier gateway client (identity domain, contract frozen:
+// scope v1 / auth v1.1). It only injects headers (X-Courier-Game-Id /
+// X-Courier-Env); scope never goes into the URL/payload; the contract is not
+// forked and tokens are not re-signed.
 package courier
 
 import (
@@ -31,7 +32,7 @@ func NewClient(baseURL string, timeout time.Duration) (*Client, error) {
 	return &Client{baseURL: base, hc: &http.Client{Timeout: timeout}}, nil
 }
 
-// Session Courier 会话（sessionDTO 口径，auth.md Frozen v1.1）。
+// Session Courier session (sessionDTO shape, auth.md frozen v1.1).
 type Session struct {
 	AccountID        string
 	AccountType      string
@@ -42,7 +43,8 @@ type Session struct {
 	RefreshExpiresAt string
 }
 
-// DeleteResult 注销受理（v1.1：cancelToken 仅 PENDING，deletedAt 仅 DELETED）。
+// DeleteResult delete request accepted (v1.1: cancelToken only on PENDING,
+// deletedAt only on DELETED).
 type DeleteResult struct {
 	Status        string
 	CancelToken   string
@@ -50,7 +52,7 @@ type DeleteResult struct {
 	DeletedAt     string
 }
 
-// APIError Courier 错误信封（{error:{code,message,retryable},traceID}）。
+// APIError Courier error envelope ({error:{code,message,retryable},traceID}).
 type APIError struct {
 	HTTPStatus int
 	Code       string
@@ -68,38 +70,42 @@ func NewAPIError(status int, code, message string) *APIError {
 	return &APIError{HTTPStatus: status, Code: code, Message: message}
 }
 
-// Register 邮箱+密码注册并登录（自动建号，接入设计 §1.3 步骤 3）。
+// Register registers with email+password and logs in (account auto-created,
+// onboarding design §1.3 step 3).
 func (c *Client) Register(ctx context.Context, gameID, env, email, password string) (*Session, error) {
 	return c.sessionCall(ctx, gameID, env, "register", map[string]string{
 		"email": email, "password": password,
 	})
 }
 
-// Login 邮箱+密码代登录，scope = 该 game_id+env（接入设计 §1.3 步骤 4）。
+// Login performs a delegated email+password login; scope = that game_id+env
+// (onboarding design §1.3 step 4).
 func (c *Client) Login(ctx context.Context, gameID, env, email, password string) (*Session, error) {
 	return c.sessionCall(ctx, gameID, env, "login", map[string]string{
 		"email": email, "password": password,
 	})
 }
 
-// Logout 吊销当前 scope 会话（auth.md POST /logout；幂等）。
+// Logout revokes the session of the current scope (auth.md POST /logout; idempotent).
 func (c *Client) Logout(ctx context.Context, gameID, env, accessToken string) error {
 	_, err := c.call(ctx, gameID, env, http.MethodPost, "logout", accessToken, nil)
 	return err
 }
 
-// DeleteAccount 申请注销（Bearer；EMAIL 宽限期 / GUEST 立即）。
+// DeleteAccount requests account deletion (Bearer; EMAIL gets a grace period,
+// GUEST is deleted immediately).
 func (c *Client) DeleteAccount(ctx context.Context, gameID, env, accessToken string) (*DeleteResult, error) {
 	data, err := c.call(ctx, gameID, env, http.MethodPost, "account/delete", accessToken, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
 	res := &DeleteResult{}
-	_ = json.Unmarshal(data, res) // 字段宽松：缺失即零值（契约字段可选）
+	_ = json.Unmarshal(data, res) // lenient fields: absent means zero value (contract fields optional)
 	return res, nil
 }
 
-// CancelDelete 宽限期内撤销注销（匿名 + cancelToken；v1.1）。
+// CancelDelete withdraws a pending deletion within the grace period (anonymous
+// + cancelToken; v1.1).
 func (c *Client) CancelDelete(ctx context.Context, gameID, env, cancelToken string) error {
 	_, err := c.call(ctx, gameID, env, http.MethodPost, "account/delete/cancel", "",
 		map[string]string{"cancelToken": cancelToken})
@@ -139,12 +145,14 @@ func (c *Client) sessionCall(ctx context.Context, gameID, env, action string, pa
 	}, nil
 }
 
-// call 发请求并解信封。scope 只经 header；body 恒不含 game_id/env。
+// call sends the request and unwraps the envelope. Scope only travels via
+// headers; the body never contains game_id/env.
 func (c *Client) call(ctx context.Context, gameID, env, method, action, accessToken string, payload any) (json.RawMessage, error) {
 	return c.callPath(ctx, gameID, env, method, "/v1/identity/"+action, accessToken, payload)
 }
 
-// callPath 同 call，但路径整条由调用方给（support 域 /v1/support/* 用）。
+// callPath is like call, but the caller supplies the whole path (support
+// domain /v1/support/*).
 func (c *Client) callPath(ctx context.Context, gameID, env, method, path, accessToken string, payload any) (json.RawMessage, error) {
 	var body io.Reader
 	if payload != nil {
@@ -200,9 +208,9 @@ func (c *Client) callPath(ctx context.Context, gameID, env, method, path, access
 	return ok.Data, nil
 }
 
-// --- GP-307 售后工单（support 域，契约 Frozen v1.1 只读适配）---
+// --- GP-307 after-sales support tickets (support domain, contract frozen v1.1, read-only adapter) ---
 
-// SupportTicket 工单 wire 形状（契约数据模型；context 原样回显）。
+// SupportTicket wire shape of a ticket (contract data model; context echoed back verbatim).
 type SupportTicket struct {
 	ID        string         `json:"id"`
 	Title     string         `json:"title"`
@@ -213,26 +221,26 @@ type SupportTicket struct {
 	UpdatedAt string         `json:"updatedAt"`
 }
 
-// SupportMessage 工单消息（senderType PLAYER/AGENT/SYSTEM）。
+// SupportMessage ticket message (senderType PLAYER/AGENT/SYSTEM).
 type SupportMessage struct {
 	SenderType string `json:"senderType"`
 	Body       string `json:"body"`
 	CreatedAt  string `json:"createdAt"`
 }
 
-// SupportTicketDetail 工单详情：处理记录 = messages（createdAt 升序）。
+// SupportTicketDetail ticket detail: the handling record is messages (createdAt ascending).
 type SupportTicketDetail struct {
 	Ticket   SupportTicket    `json:"ticket"`
 	Messages []SupportMessage `json:"messages"`
 }
 
-// SupportPage 工单列表页（updatedAt 倒序，cursor 契约原样透传）。
+// SupportPage ticket listing page (updatedAt descending, cursor passed through as the contract specifies).
 type SupportTicketPage struct {
 	Items      []SupportTicket `json:"items"`
 	NextCursor string          `json:"nextCursor"`
 }
 
-// SupportFAQ FAQ 条目。
+// SupportFAQ FAQ entry.
 type SupportFAQ struct {
 	ID       string   `json:"id"`
 	Question string   `json:"question"`
@@ -240,7 +248,7 @@ type SupportFAQ struct {
 	Keywords []string `json:"keywords"`
 }
 
-// SupportTicketInput 提单入参（context 由 Spawn 侧构建后传入）。
+// SupportTicketInput ticket creation input (context is built on the Spawn side before being passed in).
 type SupportTicketInput struct {
 	Title    string         `json:"title"`
 	Body     string         `json:"body"`
@@ -248,7 +256,7 @@ type SupportTicketInput struct {
 	Context  map[string]any `json:"context,omitempty"`
 }
 
-// CreateTicket 提单（POST /v1/support/tickets；Bearer = 该 scope 会话）。
+// CreateTicket creates a ticket (POST /v1/support/tickets; Bearer = the session of that scope).
 func (c *Client) CreateTicket(ctx context.Context, gameID, env, accessToken string, in SupportTicketInput) (*SupportTicket, error) {
 	data, err := c.callPath(ctx, gameID, env, http.MethodPost, "/v1/support/tickets", accessToken, in)
 	if err != nil {
@@ -261,7 +269,7 @@ func (c *Client) CreateTicket(ctx context.Context, gameID, env, accessToken stri
 	return t, nil
 }
 
-// ListTickets 我的工单列表（GET /v1/support/tickets；limit/cursor 透传）。
+// ListTickets lists my tickets (GET /v1/support/tickets; limit/cursor passed through).
 func (c *Client) ListTickets(ctx context.Context, gameID, env, accessToken string, limit, cursor string) (*SupportTicketPage, error) {
 	q := url.Values{}
 	if limit != "" {
@@ -285,7 +293,7 @@ func (c *Client) ListTickets(ctx context.Context, gameID, env, accessToken strin
 	return page, nil
 }
 
-// TicketDetail 工单详情（处理记录 = messages 升序）。
+// TicketDetail ticket detail (the handling record is messages, ascending).
 func (c *Client) TicketDetail(ctx context.Context, gameID, env, accessToken, ticketID string) (*SupportTicketDetail, error) {
 	data, err := c.callPath(ctx, gameID, env, http.MethodGet, "/v1/support/tickets/"+url.PathEscape(ticketID), accessToken, nil)
 	if err != nil {
@@ -298,7 +306,7 @@ func (c *Client) TicketDetail(ctx context.Context, gameID, env, accessToken, tic
 	return d, nil
 }
 
-// AppendTicketMessage 追加工单消息（POST .../messages；CLOSED → 409）。
+// AppendTicketMessage appends a ticket message (POST .../messages; CLOSED -> 409).
 func (c *Client) AppendTicketMessage(ctx context.Context, gameID, env, accessToken, ticketID, body string) (*SupportMessage, error) {
 	data, err := c.callPath(ctx, gameID, env, http.MethodPost,
 		"/v1/support/tickets/"+url.PathEscape(ticketID)+"/messages", accessToken, map[string]string{"body": body})
@@ -312,7 +320,7 @@ func (c *Client) AppendTicketMessage(ctx context.Context, gameID, env, accessTok
 	return m, nil
 }
 
-// SearchFAQ FAQ 检索（keyword 可空 = 全量；limit 透传）。
+// SearchFAQ searches the FAQ (empty keyword = everything; limit passed through).
 func (c *Client) SearchFAQ(ctx context.Context, gameID, env, accessToken, keyword, limit string) ([]SupportFAQ, error) {
 	q := url.Values{}
 	if keyword != "" {

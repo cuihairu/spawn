@@ -2,8 +2,8 @@ package types
 
 import "github.com/tappi/tappi/services/courier-adapter/courier"
 
-// Capabilities 每游戏开通能力（GP-002：与「联运」标签解耦）。
-// 字段 optional：go-zero 严格解析要求显式标注，未传即 false。
+// Capabilities the capabilities enabled per game (GP-002: decoupled from the "co-distribution" tags).
+// Fields are optional: go-zero strict parsing requires explicit tags; unset means false.
 type Capabilities struct {
 	Login    bool `json:"login,optional"`
 	Payment  bool `json:"payment,optional"`
@@ -11,9 +11,10 @@ type Capabilities struct {
 	Support  bool `json:"support,optional"`
 }
 
-// UpsertMappingRequest 管理面映射写入（operator/platform_admin）。
-// Env/PartnerId 显式 json 名（go-zero 无名字段按 Go 字段名 Env/PartnerId
-// 绑定，管理面 API 送 env/partnerId 会静默丢字段 → 恒 prod/0，实测）。
+// UpsertMappingRequest admin-plane mapping write (operator/platform_admin).
+// Env/PartnerId use explicit json names (go-zero binds unnamed fields to the
+// Go field names Env/PartnerId, so the admin API sending env/partnerId would
+// silently drop the fields → always prod/0, verified in testing).
 type UpsertMappingRequest struct {
 	Id            string       `path:"id"`
 	CourierGameId string       `json:"courierGameId"`
@@ -22,7 +23,7 @@ type UpsertMappingRequest struct {
 	Capabilities  Capabilities `json:"capabilities"`
 }
 
-// MappingResponse 映射读回。
+// MappingResponse the mapping read-back.
 type MappingResponse struct {
 	SpawnGameId   string       `json:"spawnGameId"`
 	CourierGameId string       `json:"courierGameId"`
@@ -31,12 +32,12 @@ type MappingResponse struct {
 	Capabilities  Capabilities `json:"capabilities"`
 }
 
-// GameSessionRequest 进入游戏（发起游戏会话）。
+// GameSessionRequest enter a game (start a game session).
 type GameSessionRequest struct {
 	Id string `path:"id"`
 }
 
-// GameSessionResponse 启动票据（短期、一次性、绑定 game_id）。
+// GameSessionResponse the launch ticket (short-lived, one-time, bound to game_id).
 type GameSessionResponse struct {
 	Ticket    string `json:"ticket"`
 	ExpiresAt string `json:"expiresAt"`
@@ -44,19 +45,19 @@ type GameSessionResponse struct {
 	Env       string `json:"env"`
 }
 
-// RedeemRequest 票据兑换。
+// RedeemRequest ticket redemption.
 type RedeemRequest struct {
 	Ticket string `json:"ticket"`
 }
 
-// RedeemAccount Courier 账号摘要（sessionDTO.account 口径）。
+// RedeemAccount the Courier account summary (the sessionDTO.account shape).
 type RedeemAccount struct {
 	Id     string `json:"id"`
 	Type   string `json:"type"`
 	Status string `json:"status"`
 }
 
-// RedeemResponse scope-bound token（一次性下发，二次兑换 404）。
+// RedeemResponse the scope-bound token (issued one-time; a second redemption returns 404).
 type RedeemResponse struct {
 	Account          RedeemAccount `json:"account"`
 	AccessToken      string        `json:"accessToken"`
@@ -65,18 +66,18 @@ type RedeemResponse struct {
 	RefreshExpiresAt string        `json:"refreshExpiresAt"`
 }
 
-// DeleteAccountRequest 注销同步（Spawn 侧发起）。
+// DeleteAccountRequest deregistration sync (initiated on the Spawn side).
 type DeleteAccountRequest struct {
 	Id string `path:"id"`
 }
 
-// CancelDeleteRequest 宽限期撤销注销。
+// CancelDeleteRequest grace-period revocation of a deregistration.
 type CancelDeleteRequest struct {
 	Id          string `path:"id"`
 	CancelToken string `json:"cancelToken"`
 }
 
-// DeleteResultResponse Courier 注销受理透传（字段可选）。
+// DeleteResultResponse Courier deregistration request passed through (fields optional).
 type DeleteResultResponse struct {
 	Status        string `json:"status"`
 	CancelToken   string `json:"cancelToken,omitempty"`
@@ -84,7 +85,7 @@ type DeleteResultResponse struct {
 	DeletedAt     string `json:"deletedAt,omitempty"`
 }
 
-// ListAuditResponse 适配域审计（最近记录）。
+// ListAuditResponse the adapter-domain audit log (most recent records).
 type ListAuditResponse struct {
 	Items []AuditItem `json:"items"`
 }
@@ -100,11 +101,12 @@ type AuditItem struct {
 	CreatedAt    string `json:"createdAt"`
 }
 
-// --- GP-307 售后工单（Courier SupportProvider 适配，契约 Frozen v1.1）---
+// --- GP-307 after-sales tickets (Courier SupportProvider adaptation, contract Frozen v1.1) ---
 
-// CreateSupportTicketRequest 提单：title/body/category 走 Courier 契约；
-// serverId 由 Spawn 校验区服归属后入 context；orderId 透传；context 为
-// 业务自定义键（自动附加键不可被覆盖，Spawn 侧强制）。
+// CreateSupportTicketRequest ticket creation: title/body/category follow the
+// Courier contract; serverId enters the context after Spawn validates its
+// game-server ownership; orderId is passed through; context is a set of
+// business-defined keys (auto-attached keys cannot be overridden, enforced by Spawn).
 type CreateSupportTicketRequest struct {
 	Id       string         `path:"id"`
 	Title    string         `json:"title"`
@@ -115,56 +117,56 @@ type CreateSupportTicketRequest struct {
 	Context  map[string]any `json:"context,optional"`
 }
 
-// SupportTicketPathRequest 工单路径（游戏 + 工单 id）。
+// SupportTicketPathRequest the ticket path (game + ticket id).
 type SupportTicketPathRequest struct {
 	Id       string `path:"id"`
 	TicketId string `path:"ticketId"`
 }
 
-// AppendSupportTicketRequest 追加工单消息。
+// AppendSupportTicketRequest append a ticket message.
 type AppendSupportTicketRequest struct {
 	Id       string `path:"id"`
 	TicketId string `path:"ticketId"`
 	Body     string `json:"body"`
 }
 
-// SupportTicketListRequest 我的工单列表（limit/cursor 契约透传）。
+// SupportTicketListRequest my ticket list (limit/cursor passed through per the contract).
 type SupportTicketListRequest struct {
 	Id     string `path:"id"`
 	Limit  string `form:"limit,optional"`
 	Cursor string `form:"cursor,optional"`
 }
 
-// SupportFaqRequest FAQ 检索（keyword 空 = 全量）。
+// SupportFaqRequest FAQ search (empty keyword = full set).
 type SupportFaqRequest struct {
 	Id      string `path:"id"`
 	Keyword string `form:"keyword,optional"`
 	Limit   string `form:"limit,optional"`
 }
 
-// SupportTicketResponse 提单返回（Courier 工单原样）。
+// SupportTicketResponse the ticket creation result (the Courier ticket verbatim).
 type SupportTicketResponse struct {
 	Ticket courier.SupportTicket `json:"ticket"`
 }
 
-// SupportTicketListResponse 工单列表页。
+// SupportTicketListResponse the ticket list page.
 type SupportTicketListResponse struct {
 	Items      []courier.SupportTicket `json:"items"`
 	NextCursor string                  `json:"nextCursor"`
 }
 
-// SupportTicketDetailResponse 工单详情：处理记录 = messages（升序）。
+// SupportTicketDetailResponse the ticket detail: the processing trail = messages (ascending).
 type SupportTicketDetailResponse struct {
 	Ticket   courier.SupportTicket    `json:"ticket"`
 	Messages []courier.SupportMessage `json:"messages"`
 }
 
-// SupportMessageResponse 追加消息返回。
+// SupportMessageResponse the appended message result.
 type SupportMessageResponse struct {
 	Message courier.SupportMessage `json:"message"`
 }
 
-// SupportFaqResponse FAQ 列表。
+// SupportFaqResponse the FAQ list.
 type SupportFaqResponse struct {
 	Items []courier.SupportFAQ `json:"items"`
 }

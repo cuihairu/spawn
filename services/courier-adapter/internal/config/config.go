@@ -5,59 +5,68 @@ import "github.com/zeromicro/go-zero/rest"
 type Config struct {
 	rest.RestConf
 
-	// 数据库配置（DSN 含 file:/.db 走 SQLite，否则 MySQL，与 game-catalog 同款探测）
+	// Database config (a DSN containing file:/.db goes to SQLite, otherwise
+	// MySQL; same detection convention as game-catalog)
 	MySQL struct {
 		DataSource string `json:",env=DATASOURCE"`
 	}
 
-	// 平台 JWT 校验密钥（与 user-service 共享）
+	// Platform JWT verification secret (shared with user-service)
 	Auth struct {
 		JWTSecret string `json:",env=JWT_SECRET"`
 	}
 
-	// Courier 网关地址（契约 Frozen：scope v1 / auth v1.1，只读不 fork）
+	// Courier gateway base URL (contract frozen: scope v1 / auth v1.1, read-only,
+	// not forked)
 	Courier struct {
 		BaseURL string `json:",default=http://localhost:8080,env=COURIER_GATEWAY_URL"`
 		Timeout int64  `json:",default=5000,env=COURIER_TIMEOUT"`
 	}
 
-	// Credential 绑定凭据加密密钥：代登录随机密码以 AES-GCM 加密落库，
-	// 不存明文（接入设计 §1.3）。生产必须显式覆盖。
+	// Credential bound-credential encryption secret: the delegated-login random
+	// password is stored AES-GCM encrypted, never in plaintext (onboarding
+	// design §1.3). Production must override this explicitly.
 	Credential struct {
 		Key string `json:",env=CREDENTIAL_KEY"`
 	}
 
-	// GameCatalog 角色权威（/me）：映射管理等管理面按平台角色放行
+	// GameCatalog role authority (/me): admin-side operations such as mapping
+	// management are allowed through by platform role
 	GameCatalog struct {
 		BaseURL string `json:",default=http://localhost:8890,env=GAMECATALOG_BASE_URL"`
 		Timeout int64  `json:",default=5000,env=GAMECATALOG_TIMEOUT"`
 	}
 
-	// UserService 平台用户资料（取绑定邮箱用，邮箱仅本人可见所以透传本人令牌）
+	// UserService platform user profile (used to read the bound email; the email
+	// is only visible to its owner, so the caller's own token is passed through)
 	UserService struct {
 		BaseURL string `json:",default=http://localhost:8888,env=USER_SERVICE_URL"`
 		Timeout int64  `json:",default=5000,env=USER_SERVICE_TIMEOUT"`
 	}
 
-	// Payments 订单事实权威（GP-307 售后工单 orderId 归属强校验）：经
-	// GET /internal/orders/:orderId（X-Internal-Token）核验订单属于当前
-	// 用户/游戏。Token 未配置或上游不可达 fail-open 保留卫生透传（校验为
-	// 增强事实，不阻断提单）；订单明确不属于本人/本游戏 → 400。
+	// Payments order fact authority (GP-307 after-sales ticket orderId
+	// ownership hard check): verifies via GET /internal/orders/:orderId
+	// (X-Internal-Token) that the order belongs to the current user/game. A
+	// missing Token or unreachable upstream fails open, keeping the hygienic
+	// pass-through (the check is an added fact, it does not block ticket
+	// creation); an order that clearly does not belong to the user/game -> 400.
 	Payments struct {
 		BaseURL       string `json:",default=http://localhost:8898,env=PAYMENTS_URL"`
 		InternalToken string `json:",env=INTERNAL_TOKEN,optional"`
 		Timeout       int64  `json:",default=3000,env=PAYMENTS_TIMEOUT"`
 	}
 
-	// Ticket 启动票据 TTL（秒）：短期、一次性，重启即失效（不落盘）
+	// Ticket launch ticket TTL (seconds): short-lived, single-use, expires on
+	// restart (not persisted)
 	Ticket struct {
 		TTLSeconds int64 `json:",default=120"`
 	}
 
-	// Promotions GP-303 回流判定源上报（游戏会话签发成功 = 账号×游戏活跃
-	// 事实 → promotions /internal/player-activity）。BaseURL 空 = 未接促销
-	// 服务（no-op，上报不发起，游戏会话主流程不受影响）；Token 与
-	// promotions 侧 INTERNAL_TOKEN 同值。
+	// Promotions GP-303 reflow decision source report (a successful game
+	// session issuance = an account x game player activity fact -> promotions
+	// /internal/player-activity). An empty BaseURL means the promotions service
+	// is not wired (no-op, no report is sent, the game session main flow is
+	// unaffected); Token carries the same value as promotions' INTERNAL_TOKEN.
 	Promotions struct {
 		BaseURL               string `json:",env=PROMOTIONS_URL,optional"`
 		InternalToken         string `json:",env=INTERNAL_TOKEN,optional"`
@@ -67,9 +76,10 @@ type Config struct {
 		OutboxRetentionHours  int64  `json:",default=168,env=PROMOTIONS_OUTBOX_RETENTION_HOURS"`
 	}
 
-	// Internal 本服务 S2S 端点守卫（GET /internal/games/:id/mapping，供
-	// payments 解析 spawn_game_id → courier scope，GP-202 集成缺口）。
-	// 令牌与各调用方 INTERNAL_TOKEN 同值；空 = 恒 403（fail-closed）。
+	// Internal guard for this service's S2S endpoint (GET /internal/games/:id/
+	// mapping, letting payments resolve spawn_game_id -> courier scope, GP-202
+	// integration gap). The token carries the same value as each caller's
+	// INTERNAL_TOKEN; empty = always 403 (fail-closed).
 	Internal struct {
 		Token string `json:",env=INTERNAL_TOKEN,optional"`
 	}

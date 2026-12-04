@@ -24,46 +24,52 @@ type ServiceContext struct {
 	Audits   *model.AuditModel
 	Tickets  *ticket.Store
 	DB       *sql.DB
-	// ActivityReport GP-303 回流判定源上报（游戏会话签发成功 = 账号×游戏
-	// 活跃事实 → promotions）；nil = PROMOTIONS_URL 未配置（no-op）。
+	// ActivityReport GP-303 backflow decision source report (a successful game
+	// session issue = account × game activity fact → promotions); nil =
+	// PROMOTIONS_URL not configured (no-op).
 	ActivityReport *playeract.Reporter
-	// ActivityRelay GP-303 活跃上报 outbox 重投循环；nil = 未配置（不启动）。
+	// ActivityRelay GP-303 player activity report outbox re-dispatch loop;
+	// nil = not configured (not started).
 	ActivityRelay *playeract.Relay
-	// ActivityOutbox GP-303 活跃上报 outbox（始终建表，未启用时不写行）。
+	// ActivityOutbox GP-303 player activity report outbox (the table is
+	// always created; no rows are written while it is not enabled).
 	ActivityOutbox *model.ActivityOutboxModel
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	// 启动期守卫（GP-004 口径）：空密钥拒绝启动；内置演示值大声告警。
+	// Startup guards (GP-004 convention): an empty secret refuses to start, and
+	// the built-in demo value logs a loud warning.
 	if err := utils.ValidateJWTSecret(c.Auth.JWTSecret); err != nil {
 		panic(err.Error())
 	}
 	if c.Auth.JWTSecret == utils.WellKnownDevJWTSecret {
-		logx.Errorf("正在使用内置演示 JWT 密钥：除本地开发外必须以 JWT_SECRET 环境变量覆盖，否则任何人可伪造登录令牌")
+		logx.Errorf("using the built-in demo JWT secret: outside local development it must be overridden by the JWT_SECRET environment variable, otherwise anyone can forge login tokens")
 	}
 	if err := utils.ValidateCredentialKey(c.Credential.Key); err != nil {
 		panic(err.Error())
 	}
 	if c.Credential.Key == utils.WellKnownDevCredentialKey {
-		logx.Errorf("正在使用内置演示凭据加密密钥：除本地开发外必须以 CREDENTIAL_KEY 环境变量覆盖")
+		logx.Errorf("using the built-in demo credential encryption key: outside local development it must be overridden by the CREDENTIAL_KEY environment variable")
 	}
 
 	db, err := model.Open(c.MySQL.DataSource)
 	if err != nil {
-		panic(fmt.Sprintf("连接数据库失败: %v", err))
+		panic(fmt.Sprintf("connect database failed: %v", err))
 	}
 	if err := db.Ping(); err != nil {
-		panic(fmt.Sprintf("数据库连接测试失败: %v", err))
+		panic(fmt.Sprintf("database connection test failed: %v", err))
 	}
 	if err := model.CreateTables(db); err != nil {
-		panic(fmt.Sprintf("建表失败: %v", err))
+		panic(fmt.Sprintf("create tables failed: %v", err))
 	}
 
-	// GP-303 活跃上报 outbox（始终建表，后续部署接促销服务时免迁移；未启用
-	// 不写行，Relay 返回 nil 不启动扫描）。
+	// GP-303 player activity report outbox (always created, so a later
+	// deployment wiring the promotion service needs no migration; while
+	// disabled no rows are written and the Relay returns nil so no scan
+	// starts).
 	activityOutbox := model.NewActivityOutboxModel(db)
 	if err := activityOutbox.CreateTables(); err != nil {
-		panic(fmt.Sprintf("建活跃上报 outbox 表失败: %v", err))
+		panic(fmt.Sprintf("create player activity outbox table failed: %v", err))
 	}
 	activityReporter := playeract.NewReporter(c.Promotions.BaseURL, c.Promotions.InternalToken, c.Promotions.Timeout, activityOutbox)
 	activityRelay := playeract.NewRelay(activityOutbox, playeract.NewClient(c.Promotions.BaseURL, c.Promotions.InternalToken, c.Promotions.Timeout),
@@ -73,7 +79,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 
 	courierClient, err := courier.NewClient(c.Courier.BaseURL, msDuration(c.Courier.Timeout))
 	if err != nil {
-		panic(fmt.Sprintf("初始化 Courier 客户端失败: %v", err))
+		panic(fmt.Sprintf("initialize Courier client failed: %v", err))
 	}
 
 	return &ServiceContext{
@@ -83,8 +89,10 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Mappings: model.NewMappingModel(db),
 		Bindings: model.NewBindingModel(db),
 		Audits:   model.NewAuditModel(db),
-		// TTLSeconds 是秒（配置注释同口径）——曾误走 msDuration 把 120s
-		// 当 120ms，票据出票即过期、兑票恒 404（2026-11-26 活走查实测）。
+		// TTLSeconds is in seconds (same convention as the config comments) —
+		// it once wrongly went through msDuration, treating 120s as 120ms,
+		// so tickets expired right after issuing and redemption always
+		// 404'd (verified in the 2026-11-26 live walkthrough).
 		Tickets:        ticket.NewStore(time.Second * time.Duration(c.Ticket.TTLSeconds)),
 		DB:             db,
 		ActivityReport: activityReporter,

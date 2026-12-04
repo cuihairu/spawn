@@ -13,8 +13,8 @@ import (
 	"github.com/zeromicro/go-zero/rest/pathvar"
 )
 
-// UploadHandler 统一上传入口（POST /upload，JWT 之后）：图片经魔数校验后
-// 落本地盘（选型方案 A），返回 "/uploads/..." URL，业务服务只存 URL。
+// UploadHandler unified upload entry (POST /upload, after JWT): images pass magic-number
+// validation, land on the local disk (option A), and return a "/uploads/..." URL; business services store the URL only.
 type UploadResponse struct {
 	Url string `json:"url"`
 }
@@ -24,12 +24,12 @@ func UploadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		token := extractToken(r.Header.Get("Authorization"))
 		if token == "" {
 			httpx.WriteJsonCtx(r.Context(), w, http.StatusUnauthorized,
-				map[string]string{"error": "缺少访问令牌"})
+				map[string]string{"error": "missing access token"})
 			return
 		}
 		if _, err := svcCtx.UploadAuth.ParseToken(token); err != nil {
 			httpx.WriteJsonCtx(r.Context(), w, http.StatusUnauthorized,
-				map[string]string{"error": "无效的访问令牌"})
+				map[string]string{"error": "invalid access token"})
 			return
 		}
 
@@ -49,8 +49,8 @@ func UploadHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// UploadsFileHandler 静态托管已上传图片（GET /uploads/:file）：文件名过
-// 白名单后再拼接路径，杜绝路径遍历与任意文件读取。
+// UploadsFileHandler static hosting of uploaded images (GET /uploads/:file): the filename passes the
+// allowlist before the path is joined, preventing path traversal and arbitrary file reads.
 func UploadsFileHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		vars := pathvar.Vars(r)

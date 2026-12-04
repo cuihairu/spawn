@@ -119,7 +119,7 @@ func newUpstreamStubs(t *testing.T) *upstreamStubs {
 		case r.Method == http.MethodPost && r.URL.Path == "/auth/register":
 			if strings.Contains(string(body), `"username":"taken"`) {
 				// 业务失败走 HTTP 200 + 信封 code 409，客户端语义不变
-				_, _ = w.Write([]byte(`{"code":409,"message":"用户名已被占用"}`))
+				_, _ = w.Write([]byte(`{"code":409,"message":"username already exists"}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"code":200,"message":"ok","data":{"user_id":7}}`))

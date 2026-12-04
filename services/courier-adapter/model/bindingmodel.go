@@ -12,7 +12,8 @@ import (
 	"io"
 )
 
-// 绑定状态（镜像 Courier 账号生命周期，接入设计 §1.2）。
+// Binding statuses (mirroring the Courier account lifecycle, integration
+// design §1.2).
 const (
 	BindingActive        = "ACTIVE"
 	BindingUnbound       = "UNBOUND"
@@ -21,8 +22,9 @@ const (
 
 var ErrBindingNotFound = errors.New("platform courier binding not found")
 
-// Binding 一个平台用户 ↔ 一个 Courier 公司级账号（一对一）。
-// courier_secret_enc 为代登录随机密码的 AES-GCM 密文（不落明文）。
+// Binding one platform user ↔ one Courier company-level account (one to
+// one). courier_secret_enc holds the AES-GCM ciphertext of the delegation
+// login random password (never stored in plaintext).
 type Binding struct {
 	SpawnUserID      int64
 	CourierAccountID string
@@ -44,9 +46,11 @@ func NewBindingModel(db *sql.DB) *BindingModel {
 	return &BindingModel{db: db}
 }
 
-// GetByUser 读取有效绑定。UNBOUND（注销终态）行保留仅为审计可追踪，
-// 语义上视同未绑定：否则已注销用户会被挡在 autoBind 重建之外，
-// 对着已删除的 Courier 账号代登录永久 502（2026-11-26 活走查实复现）。
+// GetByUser reads the valid binding. UNBOUND (deletion terminal state) rows
+// are kept only for audit traceability and are treated as unbound
+// semantically: otherwise a deleted user would be blocked from autoBind
+// recreation and delegation login against an already-deleted Courier account
+// would 502 forever (reproduced in the 2026-11-26 live walkthrough).
 func (m *BindingModel) GetByUser(userID int64) (*Binding, error) {
 	row := m.db.QueryRow(
 		`SELECT spawn_user_id, courier_account_id, courier_email, courier_secret_enc,
@@ -56,8 +60,9 @@ func (m *BindingModel) GetByUser(userID int64) (*Binding, error) {
 	return scanBinding(row)
 }
 
-// GetByCourierAccount 以 Courier 账号反查（唯一键约束的保护性读取）；
-// 与 GetByUser 同口径：UNBOUND 终态不算绑定。
+// GetByCourierAccount looks up by Courier account (a defensive read behind
+// the unique key constraint); same rule as GetByUser: an UNBOUND terminal
+// state does not count as bound.
 func (m *BindingModel) GetByCourierAccount(accountID string) (*Binding, error) {
 	row := m.db.QueryRow(
 		`SELECT spawn_user_id, courier_account_id, courier_email, courier_secret_enc,
@@ -79,7 +84,7 @@ func scanBinding(row *sql.Row) (*Binding, error) {
 	return &b, nil
 }
 
-// Create 首次绑定（auto/ex explicit）。
+// Create the first binding (auto/ex explicit).
 func (m *BindingModel) Create(b *Binding) error {
 	now := nowStr()
 	if b.Status == "" {
@@ -99,10 +104,13 @@ func (m *BindingModel) Create(b *Binding) error {
 	return err
 }
 
-// Save 绑定落库：首绑 INSERT；已有 UNBOUND 终态行（注销后重进游戏）
-// 原位重生为新绑定——spawn_user_id 是主键，直接 Create 会撞主键，
-// 该槽位必须复用（历史轨迹由 adapter_audit_logs 承载，行表只存当前态）。
-// created_at 保留首绑时刻（行生日），bound_at/unbound_at 按本次绑定刷新。
+// Save persists the binding: the first bind INSERTs; an existing UNBOUND
+// terminal row (re-entering the game after deletion) is revived in place as a
+// new binding — spawn_user_id is the primary key, so a straight Create would
+// collide with it, and the slot must be reused (the history trail lives in
+// adapter_audit_logs; the row table only holds the current state).
+// created_at keeps the first bind time (the row birthday); bound_at/
+// unbound_at are refreshed for this binding.
 func (m *BindingModel) Save(b *Binding) error {
 	now := nowStr()
 	if b.Status == "" {
@@ -128,8 +136,9 @@ func (m *BindingModel) Save(b *Binding) error {
 	return m.Create(b)
 }
 
-// UpdateStatus 状态流转（注销受理 → PENDING_DELETE；撤销 → ACTIVE；
-// 终态删除 → UNBOUND 并记 unbound_at）。
+// UpdateStatus drives the status transitions (deletion accepted →
+// PENDING_DELETE; withdrawn → ACTIVE; terminal deletion → UNBOUND with
+// unbound_at recorded).
 func (m *BindingModel) UpdateStatus(userID int64, status string) error {
 	var unbound string
 	if status == BindingUnbound {
@@ -149,8 +158,9 @@ func (m *BindingModel) UpdateStatus(userID int64, status string) error {
 	return nil
 }
 
-// --- 凭据加密（AES-GCM；密钥 = SHA-256(config key ‖ 固定域串) 32B。
-// 保护对象是适配器自产随机密码，域分离避免与其他用途撞键）---
+// --- Credential encryption (AES-GCM; key = SHA-256(config key ‖ fixed
+// domain string) 32B. What is protected is the adapter's own random
+// password, and domain separation avoids key collisions with other uses) ---
 
 var credKDFDomain = []byte("spawn-courier-adapter-cred-v1")
 
@@ -161,7 +171,7 @@ func deriveKey(configKey string) []byte {
 	return h.Sum(nil)
 }
 
-// EncryptSecret 加密代登录随机密码。
+// EncryptSecret encrypts the delegation login random password.
 func EncryptSecret(configKey, plaintext string) (string, error) {
 	block, err := aes.NewCipher(deriveKey(configKey))
 	if err != nil {
@@ -179,7 +189,7 @@ func EncryptSecret(configKey, plaintext string) (string, error) {
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// DecryptSecret 还元代登录随机密码。
+// DecryptSecret restores the delegation login random password.
 func DecryptSecret(configKey, sealed string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil {
@@ -203,8 +213,10 @@ func DecryptSecret(configKey, sealed string) (string, error) {
 	return string(plain), nil
 }
 
-// GenerateAppPassword 生成代登录随机密码（24B → base64url 32 字符，
-// 满足 Courier 契约 8–128 字符；明文只在加密前短暂存在于内存）。
+// GenerateAppPassword generates the delegation login random password (24B →
+// 32 base64url characters, satisfying the Courier contract of 8–128
+// characters; the plaintext only briefly exists in memory before
+// encryption).
 func GenerateAppPassword() (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
