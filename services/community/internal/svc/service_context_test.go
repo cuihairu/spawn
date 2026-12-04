@@ -91,8 +91,8 @@ func TestNewServiceContext_UnparsableDSN(t *testing.T) {
 
 	defer func() {
 		v := recover()
-		if v == nil || !strings.Contains(fmt.Sprint(v), "连接数据库失败") {
-			t.Fatalf("panic = %v, want 连接数据库失败", v)
+		if v == nil || !strings.Contains(fmt.Sprint(v), "failed to connect to database") {
+			t.Fatalf("panic = %v, want failed to connect to database", v)
 		}
 	}()
 	NewServiceContext(c)
@@ -106,8 +106,8 @@ func TestNewServiceContext_MySQLDialFail(t *testing.T) {
 
 	defer func() {
 		v := recover()
-		if v == nil || !strings.Contains(fmt.Sprint(v), "数据库连接测试失败") {
-			t.Fatalf("panic = %v, want 数据库连接测试失败", v)
+		if v == nil || !strings.Contains(fmt.Sprint(v), "database connection test failed") {
+			t.Fatalf("panic = %v, want database connection test failed", v)
 		}
 	}()
 	NewServiceContext(c)
@@ -181,44 +181,44 @@ func TestNewServiceContext_RO_NoTablesPanic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "community.db")
 	precreateDB(t, path, false, false, false, false, false)
 
-	wantPanic(t, "创建话题表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to create topic table", func() { roNewServiceContext(t, path) })
 }
 
 func TestNewServiceContext_RO_TopicSeedPanic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "community.db")
 	precreateDB(t, path, true, false, false, false, false)
 
-	wantPanic(t, "初始化话题种子数据失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to seed topic data", func() { roNewServiceContext(t, path) })
 }
 
 func TestNewServiceContext_RO_PostsTablePanic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "community.db")
 	precreateDB(t, path, true, true, false, false, false)
 
-	wantPanic(t, "创建帖子表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to create post table", func() { roNewServiceContext(t, path) })
 }
 
 func TestNewServiceContext_RO_PostSeedPanic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "community.db")
 	precreateDB(t, path, true, true, true, false, false)
 
-	wantPanic(t, "初始化帖子种子数据失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to seed post data", func() { roNewServiceContext(t, path) })
 }
 
 func TestNewServiceContext_RO_FollowsTablePanic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "community.db")
 	precreateDB(t, path, true, true, true, true, false)
 
-	wantPanic(t, "创建关注关系表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to create follow table", func() { roNewServiceContext(t, path) })
 }
 
-// 第六级：全库就绪唯 post_likes 表缺失 → 只读库上 CREATE 失败，
-// 走 SQLite→MySQL 双格式回落仍失败 → panic（创建点赞关系表失败）。
+// Sixth tier: full db ready except the post_likes table missing → CREATE fails on the read-only db,
+// the SQLite→MySQL dual-format fallback also fails → panic (failed to create post like table).
 func TestNewServiceContext_RO_PostLikesTablePanic(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "community.db")
 	precreateDB(t, path, true, true, true, true, true)
 
-	wantPanic(t, "创建点赞关系表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to create post like table", func() { roNewServiceContext(t, path) })
 }
 
 // --- 第七至九级：启动序列尾部四表（点赞/评论/通知/举报，通知表为通知系统新增段） ---
@@ -271,7 +271,7 @@ func TestNewServiceContext_RO_NotificationsTablePanic(t *testing.T) {
 	precreateDB(t, path, true, true, true, true, true)
 	precreateTailTables(t, path, true, true, false, false)
 
-	wantPanic(t, "创建通知表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to create notification table", func() { roNewServiceContext(t, path) })
 }
 
 func TestNewServiceContext_RO_ReportsTablePanic(t *testing.T) {
@@ -279,7 +279,7 @@ func TestNewServiceContext_RO_ReportsTablePanic(t *testing.T) {
 	precreateDB(t, path, true, true, true, true, true)
 	precreateTailTables(t, path, true, true, true, false)
 
-	wantPanic(t, "创建举报表失败", func() { roNewServiceContext(t, path) })
+	wantPanic(t, "failed to create report table", func() { roNewServiceContext(t, path) })
 }
 
 // TestNewServiceContext_ModerationAdminSet 审核管理员名单预计算成
@@ -300,8 +300,8 @@ func TestNewServiceContext_ModerationAdminSet(t *testing.T) {
 	}
 }
 
-// TestValidateModerationAdmins 审核管理员配置守卫：MySQL 拒绝演示默认 [1]
-// （首位注册者即管理员），SQLite 放行仅靠启动日志告警。
+// TestValidateModerationAdmins moderation-admin config guard: MySQL refuses the demo default [1]
+// (first registrant becomes admin); SQLite allows it, relying only on the startup log warning.
 func TestValidateModerationAdmins(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -327,15 +327,15 @@ func TestValidateModerationAdmins(t *testing.T) {
 	}
 }
 
-// TestNewServiceContext_MySQLDemoAdminsPanic MySQL 姿态 + 演示默认 [1] →
-// 启动 panic（生产强制显式配置管理员名单）。
+// TestNewServiceContext_MySQLDemoAdminsPanic MySQL posture + demo default [1] →
+// startup panic (production forces an explicitly configured admin list).
 func TestNewServiceContext_MySQLDemoAdminsPanic(t *testing.T) {
 	defer func() {
 		r := recover()
 		if r == nil {
 			t.Fatal("demo admin list on MySQL must panic at startup")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "演示默认") {
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "demo default") {
 			t.Fatalf("panic = %v, want demo-default admin message", r)
 		}
 	}()

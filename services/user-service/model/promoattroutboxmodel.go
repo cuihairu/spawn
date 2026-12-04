@@ -1,26 +1,32 @@
 package model
 
-// GP-403 渠道归因 outbox（本地持久化补偿）：注册携带 click_id 时向 game-catalog
-// 解析渠道归因。此前解析为同步 HTTP，game-catalog 短时不可达即丢归因（注册
-// 不受影响，但渠道永远拿不回这条注册）。归因意图先落本表，解析失败留
-// pending 由定时 Relay 重投；game-catalog 侧归因判定按请求携带的
-// registered_at 计算、回写 user_id 幂等（一点击一归因），重投不会重复或错认。
+// GP-403 promo attribution outbox (locally persisted compensation): when a
+// registration carries a click_id, the promo channel is resolved against
+// game-catalog. Resolution used to be a synchronous HTTP call, so a brief
+// game-catalog outage lost the attribution (registration itself was
+// unaffected, but the channel never got credit for that signup). The
+// attribution intent is first persisted to this table; on resolution failure
+// the row stays pending and is re-delivered by a scheduled Relay. The
+// game-catalog side computes attribution from the request's registered_at and
+// writes user_id back idempotently (one attribution per click), so
+// re-delivery neither duplicates nor mis-attributes.
 
 import (
 	"database/sql"
 	"fmt"
 )
 
-// 交付状态：pending 待解析 / delivered 已解析 / dropped 重试耗尽丢弃（留痕
-// 可审计，不永久占队）。
+// Delivery status: pending = waiting for resolution / delivered = resolved /
+// dropped = discarded after exhausting retries (kept as an auditable trace
+// rather than held forever by the queue).
 const (
 	PromoAttrOutboxPending   = "pending"
 	PromoAttrOutboxDelivered = "delivered"
 	PromoAttrOutboxDropped   = "dropped"
 )
 
-// PromoAttrOutboxRow 单条归因意图（payload 为 resolve 请求体 JSON，
-// Relay 原样重投）。
+// PromoAttrOutboxRow is a single attribution intent (the payload is the
+// resolve request body JSON, re-delivered verbatim by the Relay).
 type PromoAttrOutboxRow struct {
 	Id           int64  `json:"id"`
 	AttrKey      string `json:"attr_key"`
@@ -43,7 +49,7 @@ func scanPromoAttrOutbox(r *PromoAttrOutboxRow) []any {
 		&r.Status, &r.Attempts, &r.LastError, &r.NextRetryAt, &r.DeliveredAt, &r.CreatedAt}
 }
 
-// PromoAttrOutboxModel 归因意图 outbox 数据访问。
+// PromoAttrOutboxModel is the data access for the attribution intent outbox.
 type PromoAttrOutboxModel struct {
 	db *sql.DB
 }
@@ -86,14 +92,16 @@ func (m *PromoAttrOutboxModel) CreateTables() error {
 		KEY idx_promo_attr_outbox_retry (status, next_retry_at)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 	if err2 != nil {
-		return fmt.Errorf("创建渠道归因 outbox 表失败（尝试了 SQLite 和 MySQL 格式）: %v", err2)
+		return fmt.Errorf("failed to create promo attribution outbox table (tried SQLite and MySQL formats): %v", err2)
 	}
 	return nil
 }
 
-// Enqueue 归因意图入队（幂等：attr_key 唯一，重复入队忽略，不重置既有的
-// 失败退避/尝试计数）。nextRetryAt 为同步首投失败后最早可重投时间。
-// nowUTC 由 analyticsoutboxmodel.go 提供（同包同形态）。
+// Enqueue appends an attribution intent (idempotent: attr_key is unique, so
+// repeated enqueues are ignored and never reset the existing backoff / attempt
+// count). nextRetryAt is the earliest possible re-delivery time after a failed
+// synchronous first attempt. nowUTC is provided by analyticsoutboxmodel.go
+// (same package, same shape).
 func (m *PromoAttrOutboxModel) Enqueue(attrKey, clickId string, userId int64, registeredAt, payload, nextRetryAt string) error {
 	now := nowUTC()
 	_, err := m.db.Exec(
@@ -113,7 +121,8 @@ func (m *PromoAttrOutboxModel) Enqueue(attrKey, clickId string, userId int64, re
 	return nil
 }
 
-// ListRetry 到期待解析行（pending 且 next_retry_at <= now，按 id 升序，有界）。
+// ListRetry lists rows due for resolution (pending and next_retry_at <= now,
+// ordered by id ascending, bounded).
 func (m *PromoAttrOutboxModel) ListRetry(now string, limit int) ([]*PromoAttrOutboxRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -136,7 +145,7 @@ func (m *PromoAttrOutboxModel) ListRetry(now string, limit int) ([]*PromoAttrOut
 	return out, rows.Err()
 }
 
-// MarkDelivered 解析受理（幂等：仅 pending → delivered 转移）。
+// MarkDelivered marks resolution accepted (idempotent: only pending → delivered).
 func (m *PromoAttrOutboxModel) MarkDelivered(attrKey, at string) error {
 	_, err := m.db.Exec(
 		`UPDATE promo_attribution_outbox SET status = ?, delivered_at = ? WHERE attr_key = ? AND status = ?`,
@@ -145,8 +154,9 @@ func (m *PromoAttrOutboxModel) MarkDelivered(attrKey, at string) error {
 	return err
 }
 
-// MarkFailed 记一次重投失败：attempts 覆盖，按调用方给的退避时间定下次重投
-// （Relay 按 attempts 指数退避）。
+// MarkFailed records a failed re-delivery: attempts is overwritten and the
+// next re-delivery time is taken from the caller-provided backoff (the Relay
+// applies exponential backoff by attempts).
 func (m *PromoAttrOutboxModel) MarkFailed(attrKey string, attempts int, lastErr, nextRetryAt string) error {
 	_, err := m.db.Exec(
 		`UPDATE promo_attribution_outbox SET attempts = ?, last_error = ?, next_retry_at = ? WHERE attr_key = ? AND status = ?`,
@@ -155,7 +165,8 @@ func (m *PromoAttrOutboxModel) MarkFailed(attrKey string, attempts int, lastErr,
 	return err
 }
 
-// MarkDropped 重试耗尽：置 dropped 留痕（不再重投，审计可查）。
+// MarkDropped marks retries exhausted: status set to dropped, kept as an
+// auditable trace (no further re-delivery, still queryable).
 func (m *PromoAttrOutboxModel) MarkDropped(attrKey string, attempts int, lastErr string) error {
 	_, err := m.db.Exec(
 		`UPDATE promo_attribution_outbox SET status = ?, attempts = ?, last_error = ? WHERE attr_key = ?`,
@@ -164,8 +175,8 @@ func (m *PromoAttrOutboxModel) MarkDropped(attrKey string, attempts int, lastErr
 	return err
 }
 
-// Prune 清理已终态行：delivered 按 delivered_at，dropped 按 created_at
-// （两者都早于 before 删除），返回删除行数。
+// Prune removes terminal rows: delivered ones by delivered_at, dropped ones by
+// created_at (both deleted when older than before), returning the row count.
 func (m *PromoAttrOutboxModel) Prune(before string) (int64, error) {
 	res, err := m.db.Exec(
 		`DELETE FROM promo_attribution_outbox WHERE (status = ? AND delivered_at <> '' AND delivered_at < ?) OR (status = ? AND created_at < ?)`,

@@ -14,31 +14,38 @@ import (
 	"github.com/tappi/tappi/services/community/internal/types"
 )
 
-// 缓存参数：进程内 TTL+LRU（设计决策见 docs/development-guide.md
-// 「数据库集成 → 设计决策」）。60s TTL 同时兜底任何失效遗漏的最终一致性。
+// Cache parameters: in-process TTL+LRU (design decision in
+// docs/development-guide.md, "Database integration → Design decisions").
+// The 60s TTL also backstops any eventual-consistency misses in invalidation.
 const (
 	defaultPostCacheTTL = 60 * time.Second
 	defaultPostCacheMax = 4096
 )
 
-// PostModel 帖子数据访问层（MySQL/SQLite 双驱动，表结构见 CreatePostsTable）。
-// 软删语义：Delete 置 status='deleted'，行保留（id 不复用由软删天然保证）。
-// Get 读进程内缓存（值副本隔离）；写路径统一失效点；不做负缓存。
-// List/Hot 每次全量读取后应用侧过滤排序（含 hotScore 时间衰减），不下推 SQL。
-// 单实例部署 + SQLite 文件库/内存库的多连接隔离：连接池钳制为 1。
+// PostModel data access layer for posts (MySQL/SQLite dual driver, schema in
+// CreatePostsTable). Soft-delete semantics: Delete sets status='deleted' and
+// keeps the row (ids are naturally never reused thanks to soft delete).
+// Get reads the in-process cache (isolated value copies); the write path
+// invalidates through a single point; no negative caching.
+// List/Hot read everything and apply app-side filtering/sorting each time
+// (with hotScore time decay); nothing is pushed down to SQL.
+// Single-instance deployment with SQLite file/in-memory DB multi-connection
+// isolation: the connection pool is clamped to 1.
 type PostModel struct {
 	db    *sql.DB
 	cache *cache.Cache[string, types.Post]
 }
 
-// PostStore 帖子仓储接口：ServiceContext 面向接口依赖，测试可注入故障实现。
+// PostStore repository interface for posts: ServiceContext depends on the
+// interface, and tests can inject failing implementations.
 type PostStore interface {
 	Create(topicId, authorId int64, authorName string, req *types.CreatePostReq) (*types.Post, error)
 	Get(id int64) (*types.Post, error)
 	IncrementViews(id int64) error
 	Update(id, requesterId int64, req *types.UpdatePostReq) (*types.Post, error)
 	Delete(id, requesterId int64) error
-	// RemoveByModerator 审核处置：不做作者校验，直接软删（status='deleted'）。
+	// RemoveByModerator moderation action: no author check, straight soft
+	// delete (status='deleted').
 	RemoveByModerator(id int64) error
 	Like(id, userId int64) (*types.Post, error)
 	Share(id int64) (*types.Post, error)
@@ -49,7 +56,8 @@ type PostStore interface {
 	ListLikedPosts(userId, limit, offset int64) ([]types.Post, int64)
 	Hot(limit int64) []types.Post
 	HotForUser(followedTopicIds, followedAuthorIds []int64, limit int64) []types.Post
-	// GP-307 官方公告：置顶运营位、官方身份置位、公告入口聚合。
+	// GP-307 official announcements: pinned ops slot, official-author flag,
+	// announcement feed aggregation.
 	SetPinned(id int64, pinned bool) error
 	SetAuthorOfficial(id int64, official bool) error
 	Announcements(limit int64) []types.Post
@@ -57,7 +65,8 @@ type PostStore interface {
 
 var _ PostStore = (*PostModel)(nil)
 
-// NewPostModel 创建帖子模型（缓存默认开启；连接池钳制为 1）
+// NewPostModel creates a post model (cache enabled by default; connection
+// pool clamped to 1)
 func NewPostModel(db *sql.DB) *PostModel {
 	db.SetMaxOpenConns(1)
 	return &PostModel{
@@ -68,8 +77,9 @@ func NewPostModel(db *sql.DB) *PostModel {
 
 const postColumns = "id, topic_id, author_id, author_name, title, content, images, type, tags, view_count, like_count, comment_count, share_count, is_pinned, is_hot, status, created_at, updated_at, author_official"
 
-// CreatePostsTable 创建帖子表（开发使用）。先尝试 SQLite 方言，失败回落
-// MySQL（与 user-service.CreateUsersTable 同款双格式策略）。
+// CreatePostsTable creates the posts table (used in development). It first
+// tries the SQLite dialect and falls back to MySQL (same dual-format strategy
+// as user-service.CreateUsersTable).
 func (m *PostModel) CreatePostsTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS posts (
@@ -120,16 +130,17 @@ func (m *PostModel) CreatePostsTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建帖子表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create posts table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 
 	return m.migratePostColumns()
 }
 
-// migratePostColumns 存量库列迁移（GP-307 author_official 官方身份）：
-// 尝试 ALTER ADD COLUMN，「duplicate column」类报错 = 已存在视为成功
-// （与 game-catalog 迁移同款探测，双方言各试一次）。
+// migratePostColumns migrates columns on existing databases (GP-307
+// author_official official-author flag): tries ALTER ADD COLUMN, and a
+// "duplicate column"-style error means it already exists and counts as
+// success (same probe as the game-catalog migration, once per dialect).
 func (m *PostModel) migratePostColumns() error {
 	var lastErr error
 	for _, ddl := range []string{
@@ -149,8 +160,9 @@ func (m *PostModel) migratePostColumns() error {
 	return lastErr
 }
 
-// Seed 按给定条目写入帖子（显式保留 id，跳过 nil 与非正 id），
-// 供内嵌种子初始化与测试装载。
+// Seed writes posts from the given entries (explicitly preserving ids,
+// skipping nil and non-positive ids), for embedded seed initialization and
+// test loading.
 func (m *PostModel) Seed(posts []*types.Post) error {
 	for _, post := range posts {
 		if post == nil || post.Id <= 0 {
@@ -164,17 +176,18 @@ func (m *PostModel) Seed(posts []*types.Post) error {
 			boolToInt(post.IsPinned), boolToInt(post.IsHot), post.Status,
 			post.CreatedAt, post.UpdatedAt, boolToInt(post.AuthorOfficial),
 		); err != nil {
-			return fmt.Errorf("写入帖子失败: %w", err)
+			return fmt.Errorf("failed to write post: %w", err)
 		}
 	}
 	return nil
 }
 
-// SeedIfEmpty 表为空时写入内嵌种子数据（首次启动初始化演示内容）。
+// SeedIfEmpty writes the embedded seed data when the table is empty
+// (initializes demo content on first startup).
 func (m *PostModel) SeedIfEmpty() error {
 	var count int
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM posts`).Scan(&count); err != nil {
-		return fmt.Errorf("统计帖子数失败: %w", err)
+		return fmt.Errorf("failed to count posts: %w", err)
 	}
 	if count > 0 {
 		return nil
@@ -182,7 +195,8 @@ func (m *PostModel) SeedIfEmpty() error {
 	return m.Seed(defaultSeedPosts())
 }
 
-// encodeStringList 序列化字符串数组为 JSON 文本（nil 归一为空数组）。
+// encodeStringList serializes a string slice into JSON text (nil normalizes
+// to an empty array).
 func encodeStringList(list []string) string {
 	if list == nil {
 		list = []string{}
@@ -191,19 +205,21 @@ func encodeStringList(list []string) string {
 	return string(b)
 }
 
-// decodeStringList 反序列化 JSON 文本为字符串数组（空串视为空数组）。
+// decodeStringList deserializes JSON text into a string slice (an empty
+// string counts as an empty array).
 func decodeStringList(raw string) ([]string, error) {
 	if raw == "" {
 		return []string{}, nil
 	}
 	var list []string
 	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil, fmt.Errorf("解析帖子数组字段失败: %w", err)
+		return nil, fmt.Errorf("failed to parse post array field: %w", err)
 	}
 	return list, nil
 }
 
-// clonePost 深拷贝 Post 值（切片字段单独复制，杜绝别名共享）。
+// clonePost deep-copies a Post value (slice fields are copied separately to
+// eliminate alias sharing).
 func clonePost(p types.Post) types.Post {
 	p.Images = append([]string(nil), p.Images...)
 	p.Tags = append([]string(nil), p.Tags...)
@@ -212,7 +228,7 @@ func clonePost(p types.Post) types.Post {
 
 func postKey(id int64) string { return "id:" + strconv.FormatInt(id, 10) }
 
-// scanPost 行扫描：数组列解码 + 布尔列换算。
+// scanPost row scan: decodes array columns plus boolean column conversion.
 func scanPost(scan func(dest ...interface{}) error) (*types.Post, error) {
 	p := &types.Post{}
 	var images, tags string
@@ -235,14 +251,15 @@ func scanPost(scan func(dest ...interface{}) error) (*types.Post, error) {
 	return p, nil
 }
 
-// getFromDB 绕过缓存直查数据库（写路径须基于库内真值）。
+// getFromDB queries the database directly, bypassing the cache (the write
+// path must be based on the truth in the DB).
 func (m *PostModel) getFromDB(id int64) (*types.Post, error) {
 	p, err := scanPost(m.db.QueryRow(`SELECT `+postColumns+` FROM posts WHERE id = ?`, id).Scan)
 	if err == sql.ErrNoRows {
 		return nil, ErrPostNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询帖子失败: %w", err)
+		return nil, fmt.Errorf("failed to query post: %w", err)
 	}
 	if p.Status == "deleted" {
 		return nil, ErrPostNotFound
@@ -250,11 +267,12 @@ func (m *PostModel) getFromDB(id int64) (*types.Post, error) {
 	return p, nil
 }
 
-// Get 按 id 查找帖子（读缓存）。已删除与不存在同样返回 ErrPostNotFound 哨兵。
+// Get looks up a post by id (reads the cache). Deleted and missing rows
+// alike return the ErrPostNotFound sentinel.
 func (m *PostModel) Get(id int64) (*types.Post, error) {
 	key := postKey(id)
 	if cached, ok := m.cache.Get(key); ok {
-		p := clonePost(cached) // 值副本：切片字段深拷，调用方改动不回灌缓存
+		p := clonePost(cached) // value copy: slice fields deep-copied so caller edits never flow back into the cache
 		return &p, nil
 	}
 
@@ -267,9 +285,11 @@ func (m *PostModel) Get(id int64) (*types.Post, error) {
 	return p, nil
 }
 
-// Create 新建帖子：TrimSpace 文本、type 默认 discussion、计数归零、published，
-// 自增主键落库，失效新行缓存键（防御同 id 重建路径）。author_official 默认
-// 0，官方身份由 SetAuthorOfficial 在创建后按角色权威置位（GP-307）。
+// Create makes a new post: TrimSpace on text, type defaults to discussion,
+// counts zeroed, status published, auto-increment primary key stored, and the
+// new row's cache key invalidated (defending against same-id reconstruction).
+// author_official defaults to 0; the official-author flag is set afterwards
+// by SetAuthorOfficial with role authority (GP-307).
 func (m *PostModel) Create(topicId, authorId int64, authorName string, req *types.CreatePostReq) (*types.Post, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	postType := strings.TrimSpace(req.Type)
@@ -301,12 +321,12 @@ func (m *PostModel) Create(topicId, authorId int64, authorName string, req *type
 		0, 0, 0, 0, 0, 0, p.Status, p.CreatedAt, p.UpdatedAt, 0,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("写入帖子失败: %w", err)
+		return nil, fmt.Errorf("failed to write post: %w", err)
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
-		return nil, fmt.Errorf("获取帖子ID失败: %w", err)
+		return nil, fmt.Errorf("failed to get post ID: %w", err)
 	}
 	p.Id = id
 
@@ -314,22 +334,23 @@ func (m *PostModel) Create(topicId, authorId int64, authorName string, req *type
 	return p, nil
 }
 
-// IncrementViews 浏览数自增（已删除 → ErrPostNotFound）。
+// IncrementViews increments the view count (deleted → ErrPostNotFound).
 func (m *PostModel) IncrementViews(id int64) error {
 	p, err := m.getFromDB(id)
 	if err != nil {
 		return err
 	}
 	if _, err := m.db.Exec(`UPDATE posts SET view_count = view_count + 1 WHERE id = ?`, p.Id); err != nil {
-		return fmt.Errorf("帖子浏览数自增失败: %w", err)
+		return fmt.Errorf("failed to increment post view count: %w", err)
 	}
 
 	m.cache.Delete(postKey(id))
 	return nil
 }
 
-// Update 作者本人可改：title/content TrimSpace 非空才生效，images/tags
-// 非 nil 即生效；UpdatedAt 刷新。先绕缓存读库内真值再改。
+// Update only the author may edit: title/content take effect when TrimSpace
+// leaves them non-empty, images/tags when non-nil; UpdatedAt is refreshed.
+// It reads the DB truth first, bypassing the cache, before mutating.
 func (m *PostModel) Update(id, requesterId int64, req *types.UpdatePostReq) (*types.Post, error) {
 	p, err := m.getFromDB(id)
 	if err != nil {
@@ -358,14 +379,14 @@ func (m *PostModel) Update(id, requesterId int64, req *types.UpdatePostReq) (*ty
 		p.Title, p.Content, encodeStringList(p.Images), encodeStringList(p.Tags),
 		p.UpdatedAt, id,
 	); err != nil {
-		return nil, fmt.Errorf("更新帖子失败: %w", err)
+		return nil, fmt.Errorf("failed to update post: %w", err)
 	}
 
 	m.cache.Delete(postKey(id))
 	return p, nil
 }
 
-// Delete 软删：status 置 deleted（作者本人），行保留。
+// Delete soft-deletes: status set to deleted (by the author), row kept.
 func (m *PostModel) Delete(id, requesterId int64) error {
 	p, err := m.getFromDB(id)
 	if err != nil {
@@ -379,14 +400,15 @@ func (m *PostModel) Delete(id, requesterId int64) error {
 		`UPDATE posts SET status = 'deleted', updated_at = ? WHERE id = ?`,
 		time.Now().UTC().Format(time.RFC3339), id,
 	); err != nil {
-		return fmt.Errorf("删除帖子失败: %w", err)
+		return fmt.Errorf("failed to delete post: %w", err)
 	}
 
 	m.cache.Delete(postKey(id))
 	return nil
 }
 
-// RemoveByModerator 审核处置专用：不校验作者，直接软删并失效缓存。
+// RemoveByModerator is the moderation-specific path: no author check,
+// straight soft delete plus cache invalidation.
 func (m *PostModel) RemoveByModerator(id int64) error {
 	if _, err := m.getFromDB(id); err != nil {
 		return err
@@ -395,15 +417,17 @@ func (m *PostModel) RemoveByModerator(id int64) error {
 		`UPDATE posts SET status = 'deleted', updated_at = ? WHERE id = ?`,
 		time.Now().UTC().Format(time.RFC3339), id,
 	); err != nil {
-		return fmt.Errorf("移除帖子失败: %w", err)
+		return fmt.Errorf("failed to remove post: %w", err)
 	}
 	m.cache.Delete(postKey(id))
 	return nil
 }
 
-// Like 点赞并返回最新帖子。整体幂等（README 端点契约）：关系落一条
-// （post_likes 唯一键防重，供「我的点赞」查询），计数只在关系新增时 +1，
-// 重复点赞计数不变。
+// Like adds a like and returns the latest post. Idempotent as a whole (README
+// endpoint contract): one relation row lands (post_likes unique key guards
+// against duplicates and backs the "my likes" query), the counter increments
+// only when the relation is newly inserted, and repeat likes leave the count
+// unchanged.
 func (m *PostModel) Like(id, userId int64) (*types.Post, error) {
 	if _, err := m.getFromDB(id); err != nil {
 		return nil, err
@@ -414,7 +438,7 @@ func (m *PostModel) Like(id, userId int64) (*types.Post, error) {
 	}
 	if inserted {
 		if _, err := m.db.Exec(`UPDATE posts SET like_count = like_count + 1 WHERE id = ?`, id); err != nil {
-			return nil, fmt.Errorf("点赞帖子失败: %w", err)
+			return nil, fmt.Errorf("failed to like post: %w", err)
 		}
 	}
 
@@ -427,8 +451,10 @@ func (m *PostModel) Like(id, userId int64) (*types.Post, error) {
 	return p, nil
 }
 
-// insertLikeRelation 幂等写入点赞关系，返回是否新插入（重复点赞 false）。
-// SQLite 用 INSERT OR IGNORE，MySQL 语法失败回落 INSERT IGNORE。
+// insertLikeRelation idempotently inserts a like relation and returns whether
+// it was newly inserted (false on a repeat like).
+// SQLite uses INSERT OR IGNORE, falling back to INSERT IGNORE when the MySQL
+// syntax fails.
 func (m *PostModel) insertLikeRelation(userId, postId int64) (bool, error) {
 	res, err := m.db.Exec(
 		`INSERT OR IGNORE INTO post_likes (user_id, post_id, created_at) VALUES (?, ?, ?)`,
@@ -437,7 +463,7 @@ func (m *PostModel) insertLikeRelation(userId, postId int64) (bool, error) {
 	if err == nil {
 		inserted, raErr := res.RowsAffected()
 		if raErr != nil {
-			return false, fmt.Errorf("记录点赞关系失败: %w", raErr)
+			return false, fmt.Errorf("failed to record like relation: %w", raErr)
 		}
 		return inserted == 1, nil
 	}
@@ -446,19 +472,22 @@ func (m *PostModel) insertLikeRelation(userId, postId int64) (bool, error) {
 		userId, postId, time.Now().UTC().Format(time.RFC3339),
 	)
 	if retryErr != nil {
-		return false, fmt.Errorf("记录点赞关系失败（SQLite: %v；MySQL: %w）", err, retryErr)
+		return false, fmt.Errorf("failed to record like relation (SQLite: %v; MySQL: %w)", err, retryErr)
 	}
 	inserted, raErr := res.RowsAffected()
 	if raErr != nil {
-		return false, fmt.Errorf("记录点赞关系失败: %w", raErr)
+		return false, fmt.Errorf("failed to record like relation: %w", raErr)
 	}
 	return inserted == 1, nil
 }
 
-// SearchPosts 关键词搜索（标题/正文包含匹配，大小写不敏感，仅 published）。
-// 沿 List/Hot 同款应用侧过滤口径（全量读取后内存过滤，不下推 SQL，双驱动
-// 行为一致）；结果按 id 倒序（新帖在前），q 归一为空时返回空结果集。
-// ES 为规模化升级路径（README 待实现），当前口径对文件库规模足够。
+// SearchPosts keyword search (substring match on title/body,
+// case-insensitive, published only). It follows the same app-side filtering
+// approach as List/Hot (filter in memory after reading everything, nothing
+// pushed down to SQL, identical behavior on both drivers); results are id
+// descending (newest first), and an empty normalized q returns an empty
+// result set. Elasticsearch is the scale-up path (README pending), and the
+// current approach is fine for file-store-sized data.
 func (m *PostModel) SearchPosts(query string, limit, offset int64) ([]types.Post, int64) {
 	posts := m.allVisible()
 	if posts == nil {
@@ -482,7 +511,8 @@ func (m *PostModel) SearchPosts(query string, limit, offset int64) ([]types.Post
 		matched = append(matched, p)
 	}
 
-	// id 倒序：新帖在前（id 单调递增，与软删不复用 id 的语义一致）
+	// id descending: newest first (ids increase monotonically, consistent
+	// with soft delete never reusing ids)
 	sort.Slice(matched, func(i, j int) bool { return matched[i].Id > matched[j].Id })
 
 	total := int64(len(matched))
@@ -503,8 +533,9 @@ func (m *PostModel) SearchPosts(query string, limit, offset int64) ([]types.Post
 	return matched[start:end], total
 }
 
-// CreatePostLikesTable 创建点赞关系表（开发使用）。先尝试 SQLite 方言，
-// 失败回落 MySQL（与帖子建表同款双格式策略）。
+// CreatePostLikesTable creates the like-relation table (used in development).
+// It first tries the SQLite dialect and falls back to MySQL (same dual-format
+// strategy as the posts table).
 func (m *PostModel) CreatePostLikesTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS post_likes (
@@ -525,15 +556,16 @@ func (m *PostModel) CreatePostLikesTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建点赞关系表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create post_likes table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 
 	return nil
 }
 
-// ListLikedPosts 我的点赞：点赞关系表 join 帖子，按点赞时间倒序分页，
-// 排除已删除；clamp/空集语义与 List/ListByFollow 一致。
+// ListLikedPosts lists my likes: the like-relation table joined with posts,
+// paginated by like time descending, excluding deleted posts; clamp/empty-set
+// semantics match List/ListByFollow.
 func (m *PostModel) ListLikedPosts(userId, limit, offset int64) ([]types.Post, int64) {
 	if offset < 0 {
 		offset = 0
@@ -554,7 +586,8 @@ func (m *PostModel) ListLikedPosts(userId, limit, offset int64) ([]types.Post, i
 		userId, limit, offset,
 	)
 	if err != nil {
-		// 表缺失（旧库未建）时按空集降级，不阻塞读取
+		// missing table (old DB not migrated): degrade to an empty set, never
+		// block reads
 		return nil, 0
 	}
 	defer rows.Close()
@@ -586,13 +619,13 @@ func (m *PostModel) ListLikedPosts(userId, limit, offset int64) ([]types.Post, i
 	return posts, total
 }
 
-// Share 分享计数自增并返回最新帖子。
+// Share increments the share count and returns the latest post.
 func (m *PostModel) Share(id int64) (*types.Post, error) {
 	if _, err := m.getFromDB(id); err != nil {
 		return nil, err
 	}
 	if _, err := m.db.Exec(`UPDATE posts SET share_count = share_count + 1 WHERE id = ?`, id); err != nil {
-		return nil, fmt.Errorf("帖子分享计数自增失败: %w", err)
+		return nil, fmt.Errorf("failed to increment post share count: %w", err)
 	}
 
 	p, err := m.getFromDB(id)
@@ -604,13 +637,14 @@ func (m *PostModel) Share(id int64) (*types.Post, error) {
 	return p, nil
 }
 
-// IncrementComments 帖子评论计数自增（发评论后调用，无取消评论接口故单调累加）。
+// IncrementComments increments the post comment count (called after posting a
+// comment; monotonic because there is no comment-removal endpoint).
 func (m *PostModel) IncrementComments(id int64) (*types.Post, error) {
 	if _, err := m.getFromDB(id); err != nil {
 		return nil, err
 	}
 	if _, err := m.db.Exec(`UPDATE posts SET comment_count = comment_count + 1 WHERE id = ?`, id); err != nil {
-		return nil, fmt.Errorf("帖子评论计数自增失败: %w", err)
+		return nil, fmt.Errorf("failed to increment post comment count: %w", err)
 	}
 
 	p, err := m.getFromDB(id)
@@ -622,33 +656,36 @@ func (m *PostModel) IncrementComments(id int64) (*types.Post, error) {
 	return p, nil
 }
 
-// SetPinned 置顶/取消置顶（GP-307 官方公告运营位，管理面调用）。
-// 幂等（重复置同值成功）；帖子不存在/已删除 → ErrPostNotFound。
+// SetPinned pins/unpins a post (GP-307 official announcement ops slot, called
+// from the admin surface). Idempotent (setting the same value again
+// succeeds); a missing/deleted post returns ErrPostNotFound.
 func (m *PostModel) SetPinned(id int64, pinned bool) error {
 	if _, err := m.getFromDB(id); err != nil {
 		return err
 	}
 	if _, err := m.db.Exec(`UPDATE posts SET is_pinned = ?, updated_at = ? WHERE id = ?`,
 		boolToInt(pinned), time.Now().UTC().Format(time.RFC3339), id); err != nil {
-		return fmt.Errorf("帖子置顶状态更新失败: %w", err)
+		return fmt.Errorf("failed to update post pinned state: %w", err)
 	}
 	m.cache.Delete(postKey(id))
 	return nil
 }
 
-// SetAuthorOfficial 官方身份置位/撤销（GP-307：管理员发言=官方帖，
-// 由创建逻辑按角色权威调用；幂等）。
+// SetAuthorOfficial sets or clears the official-author flag (GP-307: an
+// admin's post is an official post; called by the creation logic with role
+// authority; idempotent).
 func (m *PostModel) SetAuthorOfficial(id int64, official bool) error {
 	if _, err := m.db.Exec(`UPDATE posts SET author_official = ? WHERE id = ?`,
 		boolToInt(official), id); err != nil {
-		return fmt.Errorf("帖子官方身份更新失败: %w", err)
+		return fmt.Errorf("failed to update post official flag: %w", err)
 	}
 	m.cache.Delete(postKey(id))
 	return nil
 }
 
-// Announcements 官方公告列表（GP-307 公告入口）：author_official=1 且
-// published，置顶优先其余按 id 倒序（新公告在前），limit 钳制 ≤50。
+// Announcements lists official announcements (GP-307 announcement feed):
+// author_official=1 and published, pinned first with the rest id descending
+// (newest announcement first), limit clamped to ≤50.
 func (m *PostModel) Announcements(limit int64) []types.Post {
 	if limit <= 0 {
 		limit = 20
@@ -676,7 +713,8 @@ func (m *PostModel) Announcements(limit int64) []types.Post {
 	return out
 }
 
-// PostListFilter 列表过滤条件（与原文件仓字段一致）。
+// PostListFilter holds list filtering criteria (fields match the original
+// file store).
 type PostListFilter struct {
 	TopicId  int64
 	AuthorId int64
@@ -687,8 +725,10 @@ type PostListFilter struct {
 	Offset   int64
 }
 
-// List 按过滤条件列出帖子（排除软删行；status 默认 published；分页钳制
-// offset<0 → 0、limit<=0 → 20，与原文件仓一致）。全量读取后应用侧过滤。
+// List lists posts by filter criteria (soft-deleted rows excluded; status
+// defaults to published; pagination clamped with offset<0 → 0 and limit<=0
+// → 20, matching the original file store). Filters run app-side after
+// reading everything.
 func (m *PostModel) List(filter PostListFilter) ([]types.Post, int64) {
 	posts := m.allVisible()
 	if posts == nil {
@@ -742,10 +782,12 @@ func (m *PostModel) List(filter PostListFilter) ([]types.Post, int64) {
 	return filtered[start:end], total
 }
 
-// ListByFollow 关注流查询（M3）：帖子属于关注话题或关注作者（并集去重），
-// 仅 published，按 created_at 倒序（同期 id 倒序稳定排序）；分页钳制与
-// List 一致（offset<0 → 0、limit<=0 → 20）。空关注集 → 空结果（空态由
-// 调用方呈现）。读失败返回 nil（与 List 的空集降级一致）。
+// ListByFollow is the follow-feed query (M3): posts whose topic or author is
+// followed (union, deduplicated), published only, created_at descending with
+// id descending as the stable tiebreak; pagination clamping matches List
+// (offset<0 → 0, limit<=0 → 20). An empty follow set yields an empty result
+// (the caller renders the empty state). Read failures return nil (same
+// empty-set degradation as List).
 func (m *PostModel) ListByFollow(topicIds, authorIds []int64, limit, offset int64) ([]types.Post, int64) {
 	posts := m.allVisible()
 	if posts == nil {
@@ -801,15 +843,18 @@ func (m *PostModel) ListByFollow(topicIds, authorIds []int64, limit, offset int6
 	return filtered[start:end], total
 }
 
-// Hot 热榜：published 候选按置顶优先 + hotScore 降序，limit<=0 回落 20，
-// 返回 IsHot=true 的值副本。读失败返回 nil（与 List 的空集降级一致）。
+// Hot is the hot list: published candidates ordered pinned-first plus
+// hotScore descending, limit<=0 falls back to 20, and value copies with
+// IsHot=true are returned. Read failures return nil (same empty-set
+// degradation as List).
 func (m *PostModel) Hot(limit int64) []types.Post {
 	return m.hotRanked(limit, nil)
 }
 
-// HotForUser 个性化热榜：命中关注话题或关注作者的帖子热度 ×1.5 提权，
-// 其余与 Hot 一致。关注集合由 logic 层从 FollowStore 取好后传入，
-// 模型层不感知关注关系。
+// HotForUser is the personalized hot list: posts matching a followed topic
+// or followed author get a ×1.5 score boost, everything else matches Hot.
+// The follow sets are fetched from FollowStore by the logic layer and passed
+// in; the model layer stays unaware of the follow graph.
 func (m *PostModel) HotForUser(followedTopicIds, followedAuthorIds []int64, limit int64) []types.Post {
 	topics := make(map[int64]bool, len(followedTopicIds))
 	for _, id := range followedTopicIds {
@@ -824,8 +869,9 @@ func (m *PostModel) HotForUser(followedTopicIds, followedAuthorIds []int64, limi
 	})
 }
 
-// hotRanked 热榜共用骨架：published 候选 → 置顶优先 + 加权分降序 → 截断
-// 并打 IsHot 标记。boost 为关注提权判定（nil = 纯热度分）。
+// hotRanked is the shared hot-list skeleton: published candidates → pinned
+// first plus weighted score descending → truncate and flag IsHot. boost is
+// the follow-boost predicate (nil = pure hot score).
 func (m *PostModel) hotRanked(limit int64, boost func(*types.Post) bool) []types.Post {
 	posts := m.allVisible()
 	if posts == nil {
@@ -872,9 +918,11 @@ func (m *PostModel) hotRanked(limit int64, boost func(*types.Post) bool) []types
 	return out
 }
 
-// allVisible 全量读取非软删帖子，按 id 升序——原文件仓为插入序，自增 id
-// 恒单调，id 序与插入序严格一致，语义零漂移。读失败返回 nil（List/Hot
-// 按空集降级，与原文件仓读错误行为一致）。
+// allVisible reads all non-deleted posts, id ascending -- the original file
+// store used insertion order, auto-increment ids are strictly monotonic, so
+// id order equals insertion order with zero semantic drift. Read failures
+// return nil (List/Hot degrade to an empty set, matching the original file
+// store's read-error behavior).
 func (m *PostModel) allVisible() []types.Post {
 	rows, err := m.db.Query(`SELECT ` + postColumns + ` FROM posts ORDER BY id`)
 	if err != nil {
@@ -899,10 +947,13 @@ func (m *PostModel) allVisible() []types.Post {
 	return posts
 }
 
-// hotScore 热度评分：互动加权后按帖龄时间衰减（分桶见下），与原文件仓一致。
+// hotScore is the hotness score: engagement weighted, then time-decayed by
+// post age (see below), matching the original file store.
 func hotScore(p types.Post) float64 {
-	// 互动加权 + 浏览对数阻尼：浏览量取 log2(1+n)，刷量收益递减
-	// （旧版线性计入浏览，高浏览低互动帖会压过互动帖）。
+	// Engagement weighting plus log damping on views: log2(1+n) for view
+	// count, so farming views has diminishing returns (the old version counted
+	// views linearly and let high-view low-engagement posts outrank
+	// high-engagement ones).
 	base := float64(p.LikeCount*3+p.CommentCount*5+p.ShareCount*7) +
 		math.Log2(1+float64(p.ViewCount))
 
@@ -912,12 +963,14 @@ func hotScore(p types.Post) float64 {
 	}
 	hours := time.Since(createdAt).Hours()
 
-	// 平滑重力衰减 (ageHours+2)^1.2：替代旧版「阶梯×线性」双重衰减，
-	// 单调且无断崖（旧版 24h/72h/7d 边界处分数跳变）。
+	// Smooth gravity decay (ageHours+2)^1.2: replaces the old stepped × linear
+	// double decay; monotonic with no cliffs (the old version jumped at the
+	// 24h/72h/7d boundaries).
 	return base / math.Pow(hours+2, 1.2)
 }
 
-// defaultSeedPosts 与原文件仓种子一致的两条演示帖子（时间戳取启动时刻）。
+// defaultSeedPosts are the two demo posts matching the original file store
+// seed (timestamps taken at startup).
 func defaultSeedPosts() []*types.Post {
 	now := time.Now().UTC().Format(time.RFC3339)
 	return []*types.Post{
@@ -926,10 +979,10 @@ func defaultSeedPosts() []*types.Post {
 			TopicId:    1,
 			AuthorId:   1001,
 			AuthorName: "demo",
-			Title:      "开荒建议：先别急着刷装",
-			Content:    "前期把基础动作和怪物招式学会，比盲目堆数值更重要……",
+			Title:      "开荒建议：先别急着刷装",                // i18n-keep
+			Content:    "前期把基础动作和怪物招式学会，比盲目堆数值更重要……", // i18n-keep
 			Type:       "discussion",
-			Tags:       []string{"新手", "开荒"},
+			Tags:       []string{"新手", "开荒"}, // i18n-keep
 			ViewCount:  120,
 			LikeCount:  15,
 			ShareCount: 3,
@@ -942,10 +995,10 @@ func defaultSeedPosts() []*types.Post {
 			TopicId:    2,
 			AuthorId:   1002,
 			AuthorName: "tester",
-			Title:      "开放世界跑图路线分享",
-			Content:    "这是一条相对舒服的前期跑图路线，兼顾资源与战斗难度……",
+			Title:      "开放世界跑图路线分享",                  // i18n-keep
+			Content:    "这是一条相对舒服的前期跑图路线，兼顾资源与战斗难度……", // i18n-keep
 			Type:       "share",
-			Tags:       []string{"跑图", "路线"},
+			Tags:       []string{"跑图", "路线"}, // i18n-keep
 			ViewCount:  340,
 			LikeCount:  44,
 			ShareCount: 9,

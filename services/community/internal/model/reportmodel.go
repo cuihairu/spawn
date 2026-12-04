@@ -8,18 +8,21 @@ import (
 	"github.com/tappi/tappi/services/community/internal/types"
 )
 
-// ReportStore 举报记录仓储接口（与 CommentStore 同款双驱动）。
-// 去噪契约：UNIQUE (reporter_id, target_type, target_id) + INSERT OR IGNORE，
-// 同一用户对同一目标只保留一条举报。
+// ReportStore repository interface for reports (same dual-driver setup as
+// CommentStore). Deduplication contract: UNIQUE (reporter_id, target_type,
+// target_id) + INSERT OR IGNORE, so a given user keeps at most one report per
+// target.
 type ReportStore interface {
 	CreateReportsTable() error
 	Create(r *types.Report) error
 	GetByID(id int64) (*types.Report, error)
 	ListByStatus(status string, limit, offset int64) ([]*types.Report, int64, error)
 	UpdateStatus(id int64, status string, handledBy int64) error
-	// UpdateStatusIfPending 条件更新：仅当举报仍处于 pending 时落新状态。
-	// 返回是否实际更新（false = 已被并发处置）；处置动作以此原子占位，
-	// 消除先查后改窗口内状态被并发覆盖的 TOCTOU。
+	// UpdateStatusIfPending conditional update: only lands the new status
+	// while the report is still pending. Returns whether it actually updated
+	// (false = already handled concurrently); the handling action uses this as
+	// an atomic placeholder, closing the TOCTOU window where a
+	// check-then-update would let concurrent handlers overwrite the status.
 	UpdateStatusIfPending(id int64, status string, handledBy int64) (bool, error)
 }
 
@@ -27,7 +30,8 @@ type ReportModel struct {
 	db *sql.DB
 }
 
-// NewReportModel 创建举报模型（连接池钳制为 1，与其他模型共享同池）
+// NewReportModel creates a report model (connection pool clamped to 1,
+// shared with the other models)
 func NewReportModel(db *sql.DB) *ReportModel {
 	db.SetMaxOpenConns(1)
 	return &ReportModel{db: db}
@@ -66,13 +70,14 @@ func (m *ReportModel) CreateReportsTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建举报表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create reports table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 	return nil
 }
 
-// Create 幂等写入举报：唯一键冲突静默忽略（与通知写入同款策略）。
+// Create idempotently inserts a report: unique-key conflicts are silently
+// ignored (same strategy as notification inserts).
 func (m *ReportModel) Create(r *types.Report) error {
 	_, err := m.db.Exec(
 		`INSERT OR IGNORE INTO reports (reporter_id, target_type, target_id, reason, status, handled_by, created_at, handled_at)
@@ -87,7 +92,7 @@ func (m *ReportModel) Create(r *types.Report) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ReporterId, r.TargetType, r.TargetId, r.Reason, r.Status, r.HandledBy, r.CreatedAt, r.HandledAt,
 	); retryErr != nil {
-		return fmt.Errorf("写入举报失败（SQLite: %v；MySQL: %w）", err, retryErr)
+		return fmt.Errorf("failed to write report (SQLite: %v; MySQL: %w)", err, retryErr)
 	}
 	return nil
 }
@@ -102,12 +107,13 @@ func (m *ReportModel) GetByID(id int64) (*types.Report, error) {
 		return nil, ErrReportNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询举报失败: %w", err)
+		return nil, fmt.Errorf("failed to query report: %w", err)
 	}
 	return r, nil
 }
 
-// ListByStatus 按状态过滤（空串 = 全部状态），id 倒序 + 全量 total。
+// ListByStatus filters by status (empty = all statuses), id descending plus
+// the full total.
 func (m *ReportModel) ListByStatus(status string, limit, offset int64) ([]*types.Report, int64, error) {
 	var total int64
 	var countQuery string
@@ -119,7 +125,7 @@ func (m *ReportModel) ListByStatus(status string, limit, offset int64) ([]*types
 		countArgs = append(countArgs, status)
 	}
 	if err := m.db.QueryRow(countQuery, countArgs...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计举报数失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to count reports: %w", err)
 	}
 
 	query := `SELECT ` + reportColumns + ` FROM reports`
@@ -133,7 +139,7 @@ func (m *ReportModel) ListByStatus(status string, limit, offset int64) ([]*types
 
 	rows, err := m.db.Query(query, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询举报失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to query reports: %w", err)
 	}
 	defer rows.Close()
 
@@ -143,12 +149,12 @@ func (m *ReportModel) ListByStatus(status string, limit, offset int64) ([]*types
 		if err := rows.Scan(
 			&r.Id, &r.ReporterId, &r.TargetType, &r.TargetId, &r.Reason, &r.Status, &r.HandledBy, &r.CreatedAt, &r.HandledAt,
 		); err != nil {
-			return nil, 0, fmt.Errorf("读取举报失败: %w", err)
+			return nil, 0, fmt.Errorf("failed to read report: %w", err)
 		}
 		list = append(list, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历举报失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to iterate reports: %w", err)
 	}
 	return list, total, nil
 }
@@ -159,7 +165,7 @@ func (m *ReportModel) UpdateStatus(id int64, status string, handledBy int64) err
 		status, handledBy, time.Now().UTC().Format(time.RFC3339), id,
 	)
 	if err != nil {
-		return fmt.Errorf("更新举报状态失败: %w", err)
+		return fmt.Errorf("failed to update report status: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrReportNotFound
@@ -173,7 +179,7 @@ func (m *ReportModel) UpdateStatusIfPending(id int64, status string, handledBy i
 		status, handledBy, time.Now().UTC().Format(time.RFC3339), id,
 	)
 	if err != nil {
-		return false, fmt.Errorf("更新举报状态失败: %w", err)
+		return false, fmt.Errorf("failed to update report status: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil

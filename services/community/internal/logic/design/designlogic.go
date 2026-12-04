@@ -1,8 +1,10 @@
 package design
 
-// DESIGN-001 设计拆解域用例：公开读（品类聚合/列表/详情/评论），登录写
-// （发布/编辑自己的拆解、讨论区发言/删自己的评论），精选运营位仅审核管理员。
-// 内容过敏感词表（与帖子同款），品类走白名单校验。
+// DESIGN-001 design-breakdown domain use cases: public reads (category
+// aggregation/list/detail/comments), authenticated writes (publish/edit own
+// breakdowns, discussion posts/delete own comments), featured slot restricted
+// to moderation admins. Content passes the sensitive-word list (same as
+// posts); categories are validated against a whitelist.
 
 import (
 	"context"
@@ -21,7 +23,7 @@ import (
 
 const (
 	designTitleMax   = 64
-	designSectionMax = 8000 // 单节上限（纯文本，前端分节渲染）
+	designSectionMax = 8000 // per-section limit (plain text; frontend renders per section)
 	designCommentMax = 500
 )
 
@@ -35,11 +37,12 @@ func NewDesignLogic(ctx context.Context, svcCtx *svc.ServiceContext) *DesignLogi
 	return &DesignLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// Categories 品类入口（公开读；白名单顺序，含 0 行品类）。
+// Categories is the category entry point (public read; whitelist order,
+// includes categories with 0 rows).
 func (l *DesignLogic) Categories() (*types.DesignCategoriesResp, error) {
 	rows, err := l.svcCtx.DesignRepo.Categories()
 	if err != nil {
-		return nil, httperr.Internal("聚合品类失败")
+		return nil, httperr.Internal("failed to aggregate categories")
 	}
 	cats := make([]types.DesignCategoryRow, 0, len(rows))
 	for _, r := range rows {
@@ -48,8 +51,9 @@ func (l *DesignLogic) Categories() (*types.DesignCategoriesResp, error) {
 	return &types.DesignCategoriesResp{Categories: cats}, nil
 }
 
-// List 拆解列表（公开读；category/featured 筛选，分页收口）。列表条目裁掉
-// 全文分节字段，只回摘要——列表接口不做全文下发。
+// List returns the breakdown list (public read; category/featured filters,
+// paged). List entries drop the full-text section fields and return only
+// summaries — the list endpoint never sends full text.
 func (l *DesignLogic) List(req *types.DesignListReq) (*types.DesignListResp, error) {
 	limit := req.Limit
 	if limit <= 0 || limit > 50 {
@@ -61,7 +65,7 @@ func (l *DesignLogic) List(req *types.DesignListReq) (*types.DesignListResp, err
 	}
 	rows, total, err := l.svcCtx.DesignRepo.List(req.Category, req.Featured, limit, offset)
 	if err != nil {
-		return nil, httperr.Internal("查询拆解列表失败")
+		return nil, httperr.Internal("failed to query breakdown list")
 	}
 	items := make([]types.DesignBreakdown, 0, len(rows))
 	for _, r := range rows {
@@ -74,19 +78,20 @@ func (l *DesignLogic) List(req *types.DesignListReq) (*types.DesignListResp, err
 	return &types.DesignListResp{Items: items, Total: total}, nil
 }
 
-// Get 拆解详情（公开读，全文）。
+// Get returns the breakdown detail (public read, full text).
 func (l *DesignLogic) Get(id int64) (*types.DesignDetailResp, error) {
 	if id <= 0 {
 		return nil, httperr.BadRequest("invalid id")
 	}
 	b, err := l.svcCtx.DesignRepo.Get(id)
 	if err != nil {
-		return nil, httperr.NotFound("拆解不存在")
+		return nil, httperr.NotFound("breakdown not found")
 	}
 	return &types.DesignDetailResp{Breakdown: toType(b)}, nil
 }
 
-// Create 发布拆解（登录即可；标题/品类必填，品类走白名单；过敏感词表）。
+// Create publishes a breakdown (any signed-in user; title/category required,
+// category validated against the whitelist; passes the sensitive-word list).
 func (l *DesignLogic) Create(req *types.DesignCreateReq) (*types.DesignDetailResp, error) {
 	userId, username, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -96,7 +101,7 @@ func (l *DesignLogic) Create(req *types.DesignCreateReq) (*types.DesignDetailRes
 		return nil, err
 	}
 	if hit, ok := moderation.FirstHit(l.svcCtx.BlockedWords, designSearchText(req)); ok {
-		return nil, httperr.BadRequest("内容包含敏感词：" + hit)
+		return nil, httperr.BadRequest("content contains a blocked word: " + hit)
 	}
 	id, err := l.svcCtx.DesignRepo.Create(&model.DesignBreakdown{
 		GameTitle: req.GameTitle, Category: req.Category, Summary: req.Summary,
@@ -107,16 +112,17 @@ func (l *DesignLogic) Create(req *types.DesignCreateReq) (*types.DesignDetailRes
 		AuthorId: userId, AuthorName: username,
 	})
 	if err != nil {
-		return nil, httperr.Internal("发布拆解失败")
+		return nil, httperr.Internal("failed to publish breakdown")
 	}
 	b, err := l.svcCtx.DesignRepo.Get(id)
 	if err != nil {
-		return nil, httperr.Internal("回读拆解失败")
+		return nil, httperr.Internal("failed to read back breakdown")
 	}
 	return &types.DesignDetailResp{Breakdown: toType(b)}, nil
 }
 
-// Update 编辑拆解（仅作者；非作者按 404 不泄露可编辑性）。
+// Update edits a breakdown (author only; non-authors get 404 so
+// editability is not leaked).
 func (l *DesignLogic) Update(req *types.DesignUpdateReq) (*types.DesignDetailResp, error) {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -129,7 +135,7 @@ func (l *DesignLogic) Update(req *types.DesignUpdateReq) (*types.DesignDetailRes
 		return nil, err
 	}
 	if hit, ok := moderation.FirstHit(l.svcCtx.BlockedWords, designSearchText(&req.DesignCreateReq)); ok {
-		return nil, httperr.BadRequest("内容包含敏感词：" + hit)
+		return nil, httperr.BadRequest("content contains a blocked word: " + hit)
 	}
 	if err := l.svcCtx.DesignRepo.Update(req.Id, userId, &model.DesignBreakdown{
 		GameTitle: req.GameTitle, Category: req.Category, Summary: req.Summary,
@@ -138,16 +144,16 @@ func (l *DesignLogic) Update(req *types.DesignUpdateReq) (*types.DesignDetailRes
 		Monetization: req.Monetization, Fairness: req.Fairness,
 		WorthStealing: req.WorthStealing, Pitfalls: req.Pitfalls, Sources: req.Sources,
 	}); err != nil {
-		return nil, httperr.NotFound("拆解不存在")
+		return nil, httperr.NotFound("breakdown not found")
 	}
 	b, err := l.svcCtx.DesignRepo.Get(req.Id)
 	if err != nil {
-		return nil, httperr.Internal("回读拆解失败")
+		return nil, httperr.Internal("failed to read back breakdown")
 	}
 	return &types.DesignDetailResp{Breakdown: toType(b)}, nil
 }
 
-// SetFeatured 精选运营位（仅审核管理员，幂等）。
+// SetFeatured sets the featured slot (moderation admins only, idempotent).
 func (l *DesignLogic) SetFeatured(req *types.DesignFeatureReq) error {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -162,7 +168,7 @@ func (l *DesignLogic) SetFeatured(req *types.DesignFeatureReq) error {
 	return l.svcCtx.DesignRepo.SetFeatured(req.Id, req.Featured)
 }
 
-// AddComment 讨论区发言（登录；过敏感词表）。
+// AddComment posts to the discussion (signed in; passes the sensitive-word list).
 func (l *DesignLogic) AddComment(req *types.DesignCommentCreateReq) (*types.DesignComment, error) {
 	userId, username, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -170,19 +176,19 @@ func (l *DesignLogic) AddComment(req *types.DesignCommentCreateReq) (*types.Desi
 	}
 	content := strings.TrimSpace(req.Content)
 	if content == "" || len([]rune(content)) > designCommentMax {
-		return nil, httperr.BadRequest("评论 1-500 字")
+		return nil, httperr.BadRequest("comment must be 1-500 characters")
 	}
 	if _, err := l.svcCtx.DesignRepo.Get(req.BreakdownId); err != nil {
-		return nil, httperr.NotFound("拆解不存在")
+		return nil, httperr.NotFound("breakdown not found")
 	}
 	if hit, ok := moderation.FirstHit(l.svcCtx.BlockedWords, content); ok {
-		return nil, httperr.BadRequest("内容包含敏感词：" + hit)
+		return nil, httperr.BadRequest("content contains a blocked word: " + hit)
 	}
 	id, err := l.svcCtx.DesignRepo.AddComment(&model.DesignComment{
 		BreakdownId: req.BreakdownId, AuthorId: userId, AuthorName: username, Content: content,
 	})
 	if err != nil {
-		return nil, httperr.Internal("发言失败")
+		return nil, httperr.Internal("failed to post comment")
 	}
 	return &types.DesignComment{
 		Id: id, BreakdownId: req.BreakdownId, AuthorId: userId,
@@ -191,7 +197,7 @@ func (l *DesignLogic) AddComment(req *types.DesignCommentCreateReq) (*types.Desi
 	}, nil
 }
 
-// ListComments 讨论区评论列表（公开读）。
+// ListComments lists discussion comments (public read).
 func (l *DesignLogic) ListComments(req *types.DesignCommentsReq) (*types.DesignCommentsResp, error) {
 	limit := req.Limit
 	if limit <= 0 || limit > 100 {
@@ -203,7 +209,7 @@ func (l *DesignLogic) ListComments(req *types.DesignCommentsReq) (*types.DesignC
 	}
 	rows, err := l.svcCtx.DesignRepo.ListComments(req.BreakdownId, limit, offset)
 	if err != nil {
-		return nil, httperr.Internal("查询评论失败")
+		return nil, httperr.Internal("failed to query comments")
 	}
 	out := make([]types.DesignComment, 0, len(rows))
 	for _, r := range rows {
@@ -215,7 +221,8 @@ func (l *DesignLogic) ListComments(req *types.DesignCommentsReq) (*types.DesignC
 	return &types.DesignCommentsResp{Comments: out}, nil
 }
 
-// DeleteComment 删除自己的评论（他人按不存在处理）。
+// DeleteComment deletes the user's own comment (other people's comments
+// report not found).
 func (l *DesignLogic) DeleteComment(req *types.DesignCommentDeleteReq) error {
 	userId, _, err := common.UserFromContext(l.ctx)
 	if err != nil {
@@ -225,32 +232,33 @@ func (l *DesignLogic) DeleteComment(req *types.DesignCommentDeleteReq) error {
 		return httperr.BadRequest("invalid comment id")
 	}
 	if err := l.svcCtx.DesignRepo.DeleteComment(req.CommentId, userId); err != nil {
-		return httperr.NotFound("评论不存在")
+		return httperr.NotFound("comment not found")
 	}
 	return nil
 }
 
-// validateDesign 创建/更新共用校验：标题与品类必填、品类白名单、单节长度上限。
+// validateDesign is the create/update shared validation: title and category
+// required, category whitelist, per-section length cap.
 func validateDesign(req *types.DesignCreateReq) error {
 	title := strings.TrimSpace(req.GameTitle)
 	if title == "" || len([]rune(title)) > designTitleMax {
-		return httperr.BadRequest("游戏标题 1-64 字")
+		return httperr.BadRequest("game title must be 1-64 characters")
 	}
 	req.GameTitle = title
 	if !model.ValidDesignCategory(req.Category) {
-		return httperr.BadRequest("品类必须是 " + strings.Join(model.DesignCategories, "/"))
+		return httperr.BadRequest("category must be one of " + strings.Join(model.DesignCategories, "/"))
 	}
 	for _, sec := range []string{req.Summary, req.CoreLoop, req.Progression, req.Economy,
 		req.Combat, req.GrowthLines, req.Social, req.Monetization, req.Fairness,
 		req.WorthStealing, req.Pitfalls, req.Sources} {
 		if len([]rune(sec)) > designSectionMax {
-			return httperr.BadRequest("单节内容过长")
+			return httperr.BadRequest("section content too long")
 		}
 	}
 	return nil
 }
 
-// designSearchText 拼接全部文本节供敏感词扫描。
+// designSearchText concatenates all text sections for the sensitive-word scan.
 func designSearchText(req *types.DesignCreateReq) string {
 	return req.GameTitle + " " + req.Summary + " " + req.CoreLoop + " " + req.Progression +
 		" " + req.Economy + " " + req.Combat + " " + req.GrowthLines + " " + req.Social +

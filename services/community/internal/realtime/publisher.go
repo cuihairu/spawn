@@ -1,5 +1,6 @@
-// Package realtime 向 realtime-hub /internal/publish 投递实时事件。
-// Url 为空时为 no-op：未部署 realtime-hub 的环境零开销、零行为差异。
+// Package realtime delivers realtime events to realtime-hub /internal/publish.
+// When Url is empty it is a no-op: environments without realtime-hub have zero
+// overhead and zero behavior change.
 package realtime
 
 import (
@@ -11,19 +12,20 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Publisher 事件投递口。实现必须不阻塞、不向调用方返回错误：
-// 投递失败仅记日志，绝不影响主操作（与通知落库同款契约）。
+// Publisher is the event delivery interface. Implementations must not block or return
+// errors to callers: delivery failures are only logged and never affect the
+// main operation (same contract as notification persistence).
 type Publisher interface {
 	Publish(eventType string, userIds []int64, payload any)
 }
 
 type publisher struct {
-	url    string // 完整发布端点；空 = no-op
+	url    string // full publish endpoint; empty = no-op
 	token  string
 	client *http.Client
 }
 
-// NewPublisher 构建发布器；url 空返回 no-op 实现。
+// NewPublisher builds the publisher; returns a no-op implementation when url is empty.
 func NewPublisher(url, token string) Publisher {
 	if url == "" {
 		return noop{}
@@ -45,8 +47,8 @@ type publishEvt struct {
 	Payload any    `json:"payload"`
 }
 
-// Publish fire-and-forget：网络投递放独立 goroutine（3s 超时），
-// 序列化失败同步返回（非法事件类型属调用方 bug，日志即暴露）。
+// Publish is fire-and-forget: network delivery runs in a separate goroutine (3s timeout),
+// while serialization failure returns synchronously (an invalid event type is a caller bug, surfaced in the log).
 func (p *publisher) Publish(eventType string, userIds []int64, payload any) {
 	body, err := json.Marshal(publishBody{UserIds: userIds, Event: publishEvt{Type: eventType, Payload: payload}})
 	if err != nil {

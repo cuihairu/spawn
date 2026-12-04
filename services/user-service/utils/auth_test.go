@@ -130,7 +130,7 @@ func TestParseToken_UnsupportedSigningMethod(t *testing.T) {
 	if parseErr == nil {
 		t.Fatal("expected error for non-HMAC token")
 	}
-	if !strings.Contains(parseErr.Error(), "不支持的签名方法") {
+	if !strings.Contains(parseErr.Error(), "unsupported signing method") {
 		t.Fatalf("expected unsupported-method error, got %q", parseErr.Error())
 	}
 }
@@ -309,14 +309,14 @@ func TestParseToken_NewAuthWithDifferentSecretIsolation(t *testing.T) {
 
 // TestHashPassword_TooLong bcrypt 72 字节上限：超长密码返回包装错误而非 panic。
 func TestHashPassword_TooLong(t *testing.T) {
-	if _, err := HashPassword(strings.Repeat("x", 73)); err == nil || !strings.Contains(err.Error(), "密码加密失败") {
+	if _, err := HashPassword(strings.Repeat("x", 73)); err == nil || !strings.Contains(err.Error(), "failed to hash password") {
 		t.Fatalf("oversized password err = %v", err)
 	}
 }
 
 // TestValidateEmail_TooLong 超长邮箱在格式校验前被长度上限拦截。
 func TestValidateEmail_TooLong(t *testing.T) {
-	if err := ValidateEmail(strings.Repeat("a", 97) + "@b.com"); err == nil || !strings.Contains(err.Error(), "超过100位") {
+	if err := ValidateEmail(strings.Repeat("a", 97) + "@b.com"); err == nil || !strings.Contains(err.Error(), "must not exceed 100 characters") {
 		t.Fatalf("oversized email err = %v", err)
 	}
 }

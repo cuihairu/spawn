@@ -182,12 +182,12 @@ func TestRoutes_AuthGate(t *testing.T) {
 	if status != http.StatusUnauthorized || code(t, body) != 401 {
 		t.Fatalf("no token: status=%d body=%v", status, body)
 	}
-	if body["message"] != "缺少认证令牌" {
+	if body["message"] != "missing authentication token" {
 		t.Fatalf("message = %v", body["message"])
 	}
 
 	status, body, _ = do(t, http.MethodGet, base+"/users/1", "abc.def.ghi", "")
-	if status != http.StatusUnauthorized || body["message"] != "无效的令牌" {
+	if status != http.StatusUnauthorized || body["message"] != "invalid token" {
 		t.Fatalf("bad token: status=%d body=%v", status, body)
 	}
 
@@ -214,7 +214,7 @@ func TestRoutes_FromOptions(t *testing.T) {
 func TestRoutes_RegisterLoginFlow(t *testing.T) {
 	base, svcCtx := newUserHandlerServer(t, gameStubHandler(t, nil))
 
-	// 注册成功（envelope HTTP 200 + code 200）
+	// registration successful (envelope HTTP 200 + code 200)
 	status, body, raw := do(t, http.MethodPost, base+"/auth/register", "",
 		`{"username":"carol","email":"carol@example.com","password":"pw-carol","nickname":"Carol"}`)
 	if status != http.StatusOK || code(t, body) != 200 {
@@ -242,7 +242,7 @@ func TestRoutes_RegisterLoginFlow(t *testing.T) {
 	// 登录失败：错误密码 → 真 401 信封
 	status, body, raw = do(t, http.MethodPost, base+"/auth/login", "",
 		`{"username":"alice","password":"wrong"}`)
-	if status != http.StatusUnauthorized || code(t, body) != 401 || !strings.Contains(raw, "用户名或密码错误") {
+	if status != http.StatusUnauthorized || code(t, body) != 401 || !strings.Contains(raw, "invalid username or password") {
 		t.Fatalf("wrong password: status=%d raw=%s", status, raw)
 	}
 	// 登录失败：空字段 → 400 信封
@@ -251,7 +251,7 @@ func TestRoutes_RegisterLoginFlow(t *testing.T) {
 		t.Fatalf("empty username login: status=%d body=%v", status, body)
 	}
 
-	// 登录成功 → envelope code 200，data 内 token + user_info
+	// login successful → envelope code 200, with token + user_info inside data
 	status, body, raw = do(t, http.MethodPost, base+"/auth/login", "",
 		`{"username":"alice","password":"pw-alice"}`)
 	if status != http.StatusOK || code(t, body) != 200 {
@@ -342,7 +342,7 @@ func TestRoutes_UpdateUserInfo(t *testing.T) {
 		t.Fatalf("cross-user update: status=%d body=%v, want 403", status, body)
 	}
 
-	// 用户不存在（本人 token 打本人不存在的 id）→ envelope 404
+	// user not found (own token against a nonexistent id) → envelope 404
 	ghostToken, err := svcCtx.Auth.GenerateToken(999, "ghost")
 	if err != nil {
 		t.Fatalf("generate ghost token: %v", err)
@@ -392,7 +392,7 @@ func TestRoutes_Recommendations(t *testing.T) {
 		t.Fatalf("user_nickname = %v", data["user_nickname"])
 	}
 
-	// 用户不存在 → envelope 404（不触发上游调用）
+	// user not found → envelope 404 (no upstream call triggered)
 	seen = nil
 	status, body, _ = do(t, http.MethodGet, base+"/users/999/recommendations", token, "")
 	if status != http.StatusOK || code(t, body) != 404 {

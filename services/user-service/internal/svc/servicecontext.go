@@ -27,73 +27,79 @@ type ServiceContext struct {
 	UserModel         model.UserStore
 	Auth              *utils.Auth
 	GameCatalogClient *integration.GameCatalogClient
-	// AnalyticsSvc GP-402 经营分析事实投递口（data-panel /internal/events）；
-	// DATA_PANEL_URL 未配置时为 no-op。
+	// AnalyticsSvc GP-402 fact-event delivery port for business analytics
+	// (data-panel /internal/events); no-op when DATA_PANEL_URL is unset.
 	AnalyticsSvc analytics.Client
-	// AnalyticsRelay GP-402 outbox 重投循环；nil = DATA_PANEL_URL 未配置
-	//（no-op，不启动扫描）。
+	// AnalyticsRelay GP-402 outbox retry loop; nil = DATA_PANEL_URL unset
+	// (no-op, no scanner started).
 	AnalyticsRelay *analytics.Relay
-	// AnalyticsOutbox GP-402 事实事件 outbox（始终建表，未启用时不写行）。
+	// AnalyticsOutbox GP-402 fact-event outbox (tables always created; no
+	// rows written while disabled).
 	AnalyticsOutbox *model.AnalyticsOutboxModel
-	// PromoAttrRelay GP-403 渠道归因 outbox 重投循环。
+	// PromoAttrRelay GP-403 channel-attribution outbox retry loop.
 	PromoAttrRelay *promoattr.Relay
-	// PromoAttrOutbox GP-403 渠道归因意图 outbox（始终建表，无 click_id 时不写行）。
+	// PromoAttrOutbox GP-403 channel-attribution intent outbox (tables always
+	// created; no rows written without a click_id).
 	PromoAttrOutbox *model.PromoAttrOutboxModel
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	// JWT 密钥启动期守卫：空密钥拒绝启动；内置演示密钥大声告警
-	// （该密钥源码可见，可被用来伪造任意用户的令牌）。
+	// JWT secret startup guard: an empty secret refuses to start; the built-in
+	// demo secret is loudly warned about (it is visible in source and could be
+	// used to forge any user's token).
 	if err := utils.ValidateJWTSecret(c.Auth.JWTSecret); err != nil {
 		panic(err.Error())
 	}
 	if c.Auth.JWTSecret == utils.WellKnownDevJWTSecret {
-		logx.Errorf("正在使用内置演示 JWT 密钥：除本地开发外必须以 JWT_SECRET 环境变量覆盖，否则任何人可伪造登录令牌")
+		logx.Errorf("using the built-in demo JWT secret: it must be overridden with the JWT_SECRET env var outside local development, otherwise anyone can forge login tokens")
 	}
 
-	// 检测数据库类型并连接
+	// Detect the database type and connect
 	var db *sql.DB
 	var err error
 
 	dataSource := c.MySQL.DataSource
 	if strings.Contains(dataSource, "file:") || strings.Contains(dataSource, ".db") {
-		// SQLite 数据库
+		// SQLite database
 		db, err = sql.Open("sqlite3", dataSource)
 	} else {
-		// MySQL 数据库
+		// MySQL database
 		db, err = sql.Open("mysql", dataSource)
 	}
 
 	if err != nil {
-		panic(fmt.Sprintf("连接数据库失败: %v", err))
+		panic(fmt.Sprintf("failed to connect to database: %v", err))
 	}
 
-	// 测试数据库连接
+	// Test the database connection
 	if err := db.Ping(); err != nil {
-		panic(fmt.Sprintf("数据库连接测试失败: %v", err))
+		panic(fmt.Sprintf("database connection test failed: %v", err))
 	}
 
-	// 创建用户模型
+	// Create the user model
 	userModel := model.NewUserModel(db)
 
-	// 创建认证工具
+	// Create the auth helper
 	auth := utils.NewAuth(c.Auth.JWTSecret, time.Duration(c.Auth.TokenExpire)*24*time.Hour)
 
 	timeout := time.Duration(c.Services.GameCatalog.Timeout) * time.Millisecond
 	gameClient := integration.NewGameCatalogClient(c.Services.GameCatalog.BaseURL, timeout)
-	// GP-403 渠道归因 S2S 令牌（空 = 点击解析按未授权处理，归因退化为自然流量）
+	// GP-403 channel-attribution S2S token (empty = click resolution is
+	// treated as unauthorized and attribution degrades to organic traffic)
 	if c.Services.GameCatalog.InternalToken != "" {
 		gameClient.SetInternalToken(c.Services.GameCatalog.InternalToken)
 	}
 
-	// 创建用户表（开发环境）
+	// Create the users table (dev environments)
 	if err := userModel.CreateUsersTable(); err != nil {
-		panic(fmt.Sprintf("创建用户表失败: %v", err))
+		panic(fmt.Sprintf("failed to create users table: %v", err))
 	}
 
-	// GP-402 经营分析事实投递（DATA_PANEL_URL 未配置 = no-op）：失败先落
-	// outbox（幂等持久化），由 Relay 定时重投；outbox 表始终建（后续部署
-	// 补数据面板时免迁移），未启用时不写行。
+	// GP-402 business analytics fact delivery (no-op when DATA_PANEL_URL is
+	// unset): failures land in the outbox first (idempotent persistence) and
+	// the Relay retries on a schedule; the outbox tables are always created
+	// (no migration needed when the data panel is deployed later), and no
+	// rows are written while disabled.
 	analyticsOutbox := model.NewAnalyticsOutboxModel(db)
 	if err := analyticsOutbox.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create analytics outbox tables: %v", err))
@@ -105,9 +111,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		int(c.Analytics.OutboxMaxAttempts),
 		time.Hour*time.Duration(c.Analytics.OutboxRetentionHours))
 
-	// GP-403 渠道归因补偿：归因意图先落 outbox，game-catalog 短时不可达时
-	// 失败留 pending 由 Relay 重投（重投锚定原始 registered_at 判定、回写
-	// user_id 幂等）；outbox 表始终建，注册不带 click_id 时不写行。
+	// GP-403 channel-attribution compensation: attribution intents land in
+	// the outbox first, so failures stay pending for the Relay to retry when
+	// game-catalog is briefly unreachable (retries re-check against the
+	// original registered_at and the user_id write-back is idempotent); the
+	// outbox tables are always created, and no rows are written for
+	// registrations without a click_id.
 	promoAttrOutbox := model.NewPromoAttrOutboxModel(db)
 	if err := promoAttrOutbox.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create promo attr outbox tables: %v", err))

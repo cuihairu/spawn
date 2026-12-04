@@ -9,14 +9,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTClaims JWT 载荷（与 user-service/content-service 保持一致）
+// JWTClaims is the JWT payload (kept in sync with user-service/content-service)
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth JWT 认证工具
+// Auth is the JWT authentication tool
 type Auth struct {
 	jwtSecret []byte
 }
@@ -25,16 +25,18 @@ func NewAuth(jwtSecret string) *Auth {
 	return &Auth{jwtSecret: []byte(jwtSecret)}
 }
 
-// WellKnownDevJWTSecret 仓库内置演示密钥（etc/*.yaml 与 docker-compose 的
-// 默认值，源码可见）。用它签出的令牌可伪造任意用户：除本地开发外必须以
-// JWT_SECRET 环境变量覆盖，启动期命中此值会大声告警。
+// WellKnownDevJWTSecret is the repo's built-in demo secret (the default in
+// etc/*.yaml and docker-compose, visible in the source). Tokens signed
+// with it can forge any user: it must be overridden with the
+// JWT_SECRET env var outside local development, and startup warns loudly
+// when this value is hit.
 const WellKnownDevJWTSecret = "tappi-user-service-jwt-secret-key-2024"
 
-// ValidateJWTSecret 启动期校验 JWT 密钥：空密钥（未配置）直接拒绝，
-// 避免以空密钥静默接受可被任何人复算的令牌。
+// ValidateJWTSecret validates the JWT secret at startup: an empty secret (unconfigured) is
+// rejected outright, avoiding silently accepting tokens that anyone can recompute.
 func ValidateJWTSecret(secret string) error {
 	if strings.TrimSpace(secret) == "" {
-		return errors.New("JWT 密钥未配置：校验令牌需要显式密钥（环境变量 JWT_SECRET）")
+		return errors.New("JWT secret not configured: token validation needs an explicit secret (env var JWT_SECRET)")
 	}
 	return nil
 }

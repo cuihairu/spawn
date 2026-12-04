@@ -32,7 +32,7 @@ func (l *GetUserRecommendationsLogic) GetUserRecommendations(req *types.GetUserR
 		l.Errorf("user %d not found: %v", req.Id, err)
 		return &types.ApiResponse{
 			Code:    404,
-			Message: "用户不存在",
+			Message: "user not found",
 		}, nil
 	}
 
@@ -48,7 +48,7 @@ func (l *GetUserRecommendationsLogic) GetUserRecommendations(req *types.GetUserR
 		l.Errorf("fetch recommendations failed: %v", err)
 		return &types.ApiResponse{
 			Code:    502,
-			Message: "获取推荐列表失败，请稍后再试",
+			Message: "failed to fetch recommendations, please try again later",
 		}, nil
 	}
 
@@ -72,7 +72,7 @@ func (l *GetUserRecommendationsLogic) GetUserRecommendations(req *types.GetUserR
 
 	return &types.ApiResponse{
 		Code:    200,
-		Message: "获取推荐成功",
+		Message: "recommendations fetched successfully",
 		Data: map[string]interface{}{
 			"user_id":         user.Id,
 			"user_nickname":   nickname,

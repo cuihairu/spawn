@@ -1,9 +1,13 @@
-// Package promoattr GP-403 渠道归因 outbox 定时重投（Relay）：扫描 outbox 中
-// 到期的 pending 行向 game-catalog 重投归因解析（/internal/promo/clicks/:id/
-// resolve）。outbox 持久化在 SQLite/MySQL，进程重启后新实例继续扫（重启恢复），
-// 不依赖内存；重投安全性由 game-catalog 侧判定锚定原始 registered_at、回写
-// user_id 幂等（一点击一归因）保证。指数退避（封顶 6 分钟），重试耗尽置
-// dropped 留痕；已终态行按保留窗口清理。
+// Package promoattr GP-403 channel-attribution outbox periodic retry (Relay):
+// scans due pending rows in the outbox and re-sends the attribution resolution
+// to game-catalog (/internal/promo/clicks/:id/resolve). The outbox persists in
+// SQLite/MySQL, so a new instance keeps scanning after a process restart
+// (restart recovery) with no in-memory dependency; retry safety is guaranteed
+// by game-catalog anchoring its verdict on the original registered_at and an
+// idempotent user_id write-back (one click, one attribution). Exponential
+// backoff (capped at 6 minutes); once retries are exhausted the row is marked
+// dropped for traceability; terminal rows are cleaned up after the retention
+// window.
 package promoattr
 
 import (
@@ -16,7 +20,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Relay 归因 outbox 重投循环。
+// Relay is the attribution outbox retry loop.
 type Relay struct {
 	outbox      *model.PromoAttrOutboxModel
 	client      *integration.GameCatalogClient
@@ -25,8 +29,8 @@ type Relay struct {
 	interval    time.Duration
 }
 
-// NewRelay 构造重投循环；outbox 空或客户端 nil 返回 nil（调用方不启动扫描）。
-// interval 为扫描周期。
+// NewRelay builds the retry loop; returns nil when the outbox is nil or the
+// client is nil so callers do not start scanning. interval is the scan period.
 func NewRelay(outbox *model.PromoAttrOutboxModel, client *integration.GameCatalogClient, interval time.Duration, maxAttempts int, retention time.Duration) *Relay {
 	if outbox == nil || client == nil {
 		return nil
@@ -43,7 +47,8 @@ func NewRelay(outbox *model.PromoAttrOutboxModel, client *integration.GameCatalo
 	return &Relay{outbox: outbox, client: client, maxAttempts: maxAttempts, retention: retention, interval: interval}
 }
 
-// RelayOnce 扫一轮到期 pending 行并逐条重投；返回 (尝试数, 成功数)。
+// RelayOnce scans one round of due pending rows and retries each; returns
+// (attempted, delivered).
 func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	if r == nil || r.outbox == nil {
 		return 0, 0
@@ -55,7 +60,8 @@ func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	}
 	for _, row := range rows {
 		attempted++
-		// 重投锚定原始 registered_at（窗口判定确定），回写 user_id 幂等。
+		// Retries anchor on the original registered_at (deterministic window
+		// verdict); the user_id write-back is idempotent.
 		if _, err := r.client.ResolvePromoClick(ctx, row.ClickId, row.RegisteredAt, row.UserId); err != nil {
 			logx.Errorf("promo attr relay click=%s: %v", row.ClickId, err)
 			attempts := row.Attempts + 1
@@ -83,7 +89,8 @@ func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	return attempted, delivered
 }
 
-// Run 周期重投循环，ctx 取消即退出（进程信号面）；每轮顺带清理已终态行。
+// Run is the periodic retry loop; it exits when ctx is canceled (process
+// signal plane) and prunes terminal rows each round.
 func (r *Relay) Run(ctx context.Context) {
 	if r == nil {
 		return

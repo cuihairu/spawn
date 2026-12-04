@@ -27,25 +27,25 @@ func NewGetUserInfoLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetUs
 }
 
 func (l *GetUserInfoLogic) GetUserInfo(req *types.GetUserInfoRequest) (resp *types.ApiResponse, err error) {
-	// 验证用户ID
+	// Validate user ID
 	if req.Id <= 0 {
 		return &types.ApiResponse{
 			Code:    400,
-			Message: "无效的用户ID",
+			Message: "invalid user ID",
 		}, nil
 	}
 
-	// 查询用户信息
+	// Query user info
 	user, err := l.svcCtx.UserModel.FindOne(req.Id)
 	if err != nil {
-		l.Errorw("查询用户失败", logx.Field("user_id", req.Id), logx.Field("error", err))
+		l.Errorw("query user failed", logx.Field("user_id", req.Id), logx.Field("error", err))
 		return &types.ApiResponse{
 			Code:    404,
-			Message: "用户不存在",
+			Message: "user not found",
 		}, nil
 	}
 
-	// 处理昵称
+	// Resolve nickname
 	var nickname string
 	if user.Nickname.Valid {
 		nickname = user.Nickname.String
@@ -53,8 +53,9 @@ func (l *GetUserInfoLogic) GetUserInfo(req *types.GetUserInfoRequest) (resp *typ
 		nickname = user.Username
 	}
 
-	// 邮箱仅本人可见：JWT 中间件注入的 user_id 与目标一致才回传，
-	// 防止已登录用户枚举他人邮箱。
+	// Email is visible only to its owner: return it only when the user_id
+	// injected by the JWT middleware matches the target id, preventing
+	// logged-in users from enumerating other users' emails.
 	var email string
 	if authId, _ := l.ctx.Value("user_id").(int64); authId == req.Id {
 		email = user.Email
@@ -69,7 +70,7 @@ func (l *GetUserInfoLogic) GetUserInfo(req *types.GetUserInfoRequest) (resp *typ
 
 	return &types.ApiResponse{
 		Code:    200,
-		Message: "获取成功",
+		Message: "fetched successfully",
 		Data:    userInfo,
 	}, nil
 }

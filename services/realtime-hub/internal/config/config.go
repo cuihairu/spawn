@@ -1,5 +1,6 @@
-// Package config 装配 realtime-hub 运行配置：etc yaml 结构项 + 环境变量
-// 密钥覆盖（compose 注入口径与各服务一致）。
+// Package config assembles the realtime-hub runtime configuration: etc yaml
+// struct fields + environment variable secret overrides (compose injection
+// consistent with the other services).
 package config
 
 import (
@@ -11,8 +12,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config 服务配置。JwtSecret 必填（yaml 或 JWT_SECRET 环境变量）；
-// InternalToken 未配置时 /internal/publish 恒 403（默认拒绝）。
+// Config is the service configuration. JwtSecret is required (yaml or JWT_SECRET
+// env); /internal/publish always returns 403 when InternalToken is unconfigured
+// (deny by default).
 type Config struct {
 	Listen         string `yaml:"Listen"`
 	WriteTimeoutMs int    `yaml:"WriteTimeoutMs"`
@@ -20,17 +22,19 @@ type Config struct {
 	SendQueueSize  int    `yaml:"SendQueueSize"`
 	JwtSecret      string `yaml:"JwtSecret"`
 	InternalToken  string `yaml:"InternalToken"`
-	// RedisAddr 空 = 单实例内存模式；配置后启用 Redis pub/sub 跨实例投递
-	//（尽力而为：Redis 故障只丢跨实例帧，本地投递不受影响）。
+	// RedisAddr empty = single-instance in-memory mode; when set, enables Redis
+	// pub/sub cross-instance delivery (best effort: Redis failures only lose
+	// cross-instance frames, local delivery is unaffected).
 	RedisAddr     string `yaml:"RedisAddr"`
 	RedisPassword string `yaml:"RedisPassword"`
-	// PushWebhook 空 = 不推；配置后单实例模式下零投递用户回调该地址
-	//（厂商推送桥接缝，桥接服务转 APNs/FCM 等厂商协议）。
+	// PushWebhook empty = no push; when set, users with zero deliveries in
+	// single-instance mode are reported to this address (the vendor push bridge
+	// seam; the bridge service converts to APNs/FCM etc.).
 	PushWebhook string `yaml:"PushWebhook"`
 	PushToken   string `yaml:"PushToken"`
 }
 
-// Load 读取 yaml 并应用默认值与环境变量覆盖。
+// Load reads the yaml and applies defaults and environment variable overrides.
 func Load(path string) (Config, error) {
 	var c Config
 	b, err := os.ReadFile(path)
@@ -78,7 +82,7 @@ func Load(path string) (Config, error) {
 	return c, nil
 }
 
-// WriteTimeout / PingInterval 时长访问器（毫秒配置项的语义出口）。
+// WriteTimeout / PingInterval are duration accessors (the semantic outlet of the millisecond config fields).
 func (c Config) WriteTimeout() time.Duration {
 	return time.Duration(c.WriteTimeoutMs) * time.Millisecond
 }

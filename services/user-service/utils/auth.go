@@ -10,20 +10,20 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// JWTClaims JWT 载荷
+// JWTClaims JWT payload.
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth 认证工具
+// Auth holds the auth helpers.
 type Auth struct {
 	jwtSecret   []byte
 	tokenExpire time.Duration
 }
 
-// NewAuth 创建认证工具
+// NewAuth creates the auth helper.
 func NewAuth(jwtSecret string, tokenExpire time.Duration) *Auth {
 	return &Auth{
 		jwtSecret:   []byte(jwtSecret),
@@ -31,7 +31,7 @@ func NewAuth(jwtSecret string, tokenExpire time.Duration) *Auth {
 	}
 }
 
-// GenerateToken 生成JWT令牌
+// GenerateToken issues a JWT.
 func (a *Auth) GenerateToken(userId int64, username string) (string, error) {
 	now := time.Now()
 	claims := JWTClaims{
@@ -50,27 +50,27 @@ func (a *Auth) GenerateToken(userId int64, username string) (string, error) {
 	return token.SignedString(a.jwtSecret)
 }
 
-// ParseToken 解析JWT令牌
+// ParseToken parses a JWT.
 func (a *Auth) ParseToken(tokenString string) (*JWTClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("不支持的签名方法: %v", token.Header["alg"])
+			return nil, fmt.Errorf("unsupported signing method: %v", token.Header["alg"])
 		}
 		return a.jwtSecret, nil
 	})
 
 	if err != nil {
-		return nil, fmt.Errorf("解析令牌失败: %w", err)
+		return nil, fmt.Errorf("failed to parse token: %w", err)
 	}
 
 	if claims, ok := token.Claims.(*JWTClaims); ok && token.Valid {
 		return claims, nil
 	}
 
-	return nil, errors.New("无效的令牌")
+	return nil, errors.New("invalid token")
 }
 
-// ValidateToken 验证令牌有效性
+// ValidateToken checks whether a token is valid.
 func (a *Auth) ValidateToken(tokenString string) (bool, error) {
 	_, err := a.ParseToken(tokenString)
 	if err != nil {
@@ -79,7 +79,7 @@ func (a *Auth) ValidateToken(tokenString string) (bool, error) {
 	return true, nil
 }
 
-// GetUserIdFromToken 从令牌中获取用户ID
+// GetUserIdFromToken extracts the user ID from a token.
 func (a *Auth) GetUserIdFromToken(tokenString string) (int64, error) {
 	claims, err := a.ParseToken(tokenString)
 	if err != nil {
@@ -88,68 +88,71 @@ func (a *Auth) GetUserIdFromToken(tokenString string) (int64, error) {
 	return claims.UserId, nil
 }
 
-// WellKnownDevJWTSecret 仓库内置演示密钥（etc/*.yaml 与 docker-compose 的
-// 默认值，源码可见）。用它签出的令牌可伪造任意用户：除本地开发外必须以
-// JWT_SECRET 环境变量覆盖，启动期命中此值会大声告警。
+// WellKnownDevJWTSecret is the demo secret built into the repo (the default in
+// etc/*.yaml and docker-compose, visible in source). Tokens signed with it can
+// impersonate any user: outside local development it must be overridden via
+// the JWT_SECRET environment variable; hitting this value at startup logs a
+// loud warning.
 const WellKnownDevJWTSecret = "tappi-user-service-jwt-secret-key-2024"
 
-// ValidateJWTSecret 启动期校验 JWT 密钥：空密钥（未配置）直接拒绝，
-// 避免以空密钥静默签发可被任何人复算的令牌。
+// ValidateJWTSecret validates the JWT secret at startup: an empty secret
+// (unconfigured) is rejected outright, avoiding silent token issuance with an
+// empty secret that anyone could recompute.
 func ValidateJWTSecret(secret string) error {
 	if strings.TrimSpace(secret) == "" {
-		return errors.New("JWT 密钥未配置：签发/校验令牌需要显式密钥（环境变量 JWT_SECRET）")
+		return errors.New("JWT secret not configured: signing and verifying tokens requires an explicit secret (JWT_SECRET environment variable)")
 	}
 	return nil
 }
 
-// HashPassword 密码加密
+// HashPassword hashes a password.
 func HashPassword(password string) (string, error) {
 	bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return "", fmt.Errorf("密码加密失败: %w", err)
+		return "", fmt.Errorf("failed to hash password: %w", err)
 	}
 	return string(bytes), nil
 }
 
-// CheckPassword 验证密码
+// CheckPassword verifies a password.
 func CheckPassword(password, hash string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 	return err == nil
 }
 
-// ValidatePassword 密码强度验证
+// ValidatePassword checks password strength.
 func ValidatePassword(password string) error {
 	if len(password) < 6 {
-		return errors.New("密码长度不能少于6位")
+		return errors.New("password must be at least 6 characters")
 	}
 	if len(password) > 50 {
-		return errors.New("密码长度不能超过50位")
+		return errors.New("password must not exceed 50 characters")
 	}
 	return nil
 }
 
-// ValidateEmail 邮箱格式验证
+// ValidateEmail validates the email address format.
 func ValidateEmail(email string) error {
 	if email == "" {
-		return errors.New("邮箱不能为空")
+		return errors.New("email must not be empty")
 	}
 	if len(email) > 100 {
-		return errors.New("邮箱长度不能超过100位")
+		return errors.New("email must not exceed 100 characters")
 	}
-	// 简单的邮箱格式验证
+	// Simple email format check.
 	if email[len(email)-4:] != ".com" && email[len(email)-3:] != ".cn" {
-		return errors.New("邮箱格式不正确")
+		return errors.New("invalid email format")
 	}
 	return nil
 }
 
-// ValidateUsername 用户名验证
+// ValidateUsername validates the username.
 func ValidateUsername(username string) error {
 	if len(username) < 3 {
-		return errors.New("用户名长度不能少于3位")
+		return errors.New("username must be at least 3 characters")
 	}
 	if len(username) > 50 {
-		return errors.New("用户名长度不能超过50位")
+		return errors.New("username must not exceed 50 characters")
 	}
 	return nil
 }

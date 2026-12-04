@@ -28,9 +28,12 @@ type RegisterRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	Nickname string `json:"nickname,optional"`
-	// GP-403 渠道归因（F22 单层渠道推广）：ClickId 为推广链接落地返回的
-	// 点击标识，注册时据此向 game-catalog 解析渠道并判定归因窗口；两项
-	// 均可选，缺省即自然流量（注册流程不因归因失败中断）。
+	// GP-403 channel attribution (F22 single-layer channel promotion): ClickId
+	// is the click identifier returned by the promo link landing page; at
+	// registration it is used to resolve the channel via game-catalog and
+	// check the attribution window. Both fields are optional; when absent the
+	// registration counts as organic traffic (registration never fails
+	// because attribution fails).
 	ClickId string `json:"click_id,optional"`
 }
 

@@ -7,11 +7,14 @@ import (
 	"github.com/tappi/tappi/services/community/internal/types"
 )
 
-// DirectMessageStore 站内私信仓储接口（与 NotificationStore 同款双驱动）。
-// 会话以 peer（对端用户）聚合：我发的取 recipient，我收的取 sender；
-// is_read 只翻转收件方行，发件方副本不受影响。
-// 不建二级索引：本地部署量级全表扫足够，跨库索引语法差异不值得（SQLite
-// 支持 IF NOT EXISTS，MySQL 不支持），量大后再议。
+// DirectMessageStore repository interface for direct messages (same
+// dual-driver setup as NotificationStore). Conversations are aggregated by
+// peer (the other user): I take recipient for messages I sent and sender
+// for messages I received; is_read flips only the recipient row, never the
+// sender's copy.
+// No secondary index: at local deployment scale a full-table scan suffices,
+// and cross-dialect index syntax differences are not worth it (SQLite
+// supports IF NOT EXISTS, MySQL does not); revisit at larger volume.
 type DirectMessageStore interface {
 	CreateDirectMessagesTable() error
 	Send(msg *types.DirectMessage) error
@@ -25,7 +28,8 @@ type DirectMessageModel struct {
 	db *sql.DB
 }
 
-// NewDirectMessageModel 创建私信模型（连接池钳制为 1，与其他模型共享同池）
+// NewDirectMessageModel creates a direct message model (connection pool
+// clamped to 1, shared with the other models)
 func NewDirectMessageModel(db *sql.DB) *DirectMessageModel {
 	db.SetMaxOpenConns(1)
 	return &DirectMessageModel{db: db}
@@ -56,13 +60,13 @@ func (m *DirectMessageModel) CreateDirectMessagesTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建私信表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create direct_messages table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 	return nil
 }
 
-// Send 写入一条私信。
+// Send inserts a single direct message.
 func (m *DirectMessageModel) Send(msg *types.DirectMessage) error {
 	res, err := m.db.Exec(
 		`INSERT INTO direct_messages (sender_id, recipient_id, content, is_read, created_at)
@@ -70,7 +74,7 @@ func (m *DirectMessageModel) Send(msg *types.DirectMessage) error {
 		msg.SenderId, msg.RecipientId, msg.Content, msg.CreatedAt,
 	)
 	if err != nil {
-		return fmt.Errorf("写入私信失败: %w", err)
+		return fmt.Errorf("failed to write direct message: %w", err)
 	}
 	if id, err := res.LastInsertId(); err == nil {
 		msg.Id = id
@@ -78,17 +82,18 @@ func (m *DirectMessageModel) Send(msg *types.DirectMessage) error {
 	return nil
 }
 
-// Conversations 会话列表：peer 聚合（最后一条消息 + 各自未读数），
-// 按最后活跃倒序。三步组装保持 SQLite/MySQL 方言兼容。
+// Conversations lists conversations: aggregated by peer (last message +
+// per-peer unread counts), ordered by most recent activity. A three-step
+// assembly keeps SQLite/MySQL dialect compatibility.
 func (m *DirectMessageModel) Conversations(userId int64) ([]*types.DMConversation, error) {
-	// 1) 各 peer 的最后消息 id
+	// 1) last message id for each peer
 	rows, err := m.db.Query(`
 		SELECT peer, MAX(id) FROM (
 			SELECT CASE WHEN sender_id = ? THEN recipient_id ELSE sender_id END AS peer, id
 			FROM direct_messages WHERE sender_id = ? OR recipient_id = ?
 		) GROUP BY peer ORDER BY MAX(id) DESC`, userId, userId, userId)
 	if err != nil {
-		return nil, fmt.Errorf("查询会话失败: %w", err)
+		return nil, fmt.Errorf("failed to query conversations: %w", err)
 	}
 	type peerLast struct {
 		peer   int64
@@ -99,19 +104,19 @@ func (m *DirectMessageModel) Conversations(userId int64) ([]*types.DMConversatio
 		var pl peerLast
 		if err := rows.Scan(&pl.peer, &pl.lastId); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("读取会话失败: %w", err)
+			return nil, fmt.Errorf("failed to read conversation: %w", err)
 		}
 		peers = append(peers, pl)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("遍历会话失败: %w", err)
+		return nil, fmt.Errorf("failed to iterate conversations: %w", err)
 	}
 	if len(peers) == 0 {
 		return []*types.DMConversation{}, nil
 	}
 
-	// 2) 最后一条消息内容
+	// 2) content of the last message for each peer
 	lastById := make(map[int64]*types.DirectMessage, len(peers))
 	for _, pl := range peers {
 		msg := &types.DirectMessage{}
@@ -120,13 +125,13 @@ func (m *DirectMessageModel) Conversations(userId int64) ([]*types.DMConversatio
 			`SELECT `+dmColumns+` FROM direct_messages WHERE id = ?`, pl.lastId,
 		).Scan(&msg.Id, &msg.SenderId, &msg.RecipientId, &msg.Content, &isRead, &msg.CreatedAt)
 		if err != nil {
-			return nil, fmt.Errorf("查询会话末条失败: %w", err)
+			return nil, fmt.Errorf("failed to query conversation last message: %w", err)
 		}
 		msg.IsRead = isRead != 0
 		lastById[pl.peer] = msg
 	}
 
-	// 3) 各 peer 未读数（我收到的、未读）
+	// 3) unread counts per peer (received by me, unread)
 	unreadBy := make(map[int64]int64)
 	if userId > 0 {
 		rows, err := m.db.Query(
@@ -134,19 +139,19 @@ func (m *DirectMessageModel) Conversations(userId int64) ([]*types.DMConversatio
 			userId,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("统计会话未读失败: %w", err)
+			return nil, fmt.Errorf("failed to count conversation unread: %w", err)
 		}
 		for rows.Next() {
 			var peer, n int64
 			if err := rows.Scan(&peer, &n); err != nil {
 				rows.Close()
-				return nil, fmt.Errorf("读取会话未读失败: %w", err)
+				return nil, fmt.Errorf("failed to read conversation unread: %w", err)
 			}
 			unreadBy[peer] = n
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("遍历会话未读失败: %w", err)
+			return nil, fmt.Errorf("failed to iterate conversation unread: %w", err)
 		}
 	}
 
@@ -163,12 +168,13 @@ func (m *DirectMessageModel) Conversations(userId int64) ([]*types.DMConversatio
 	return list, nil
 }
 
-// Thread 与某 peer 的往来消息，id 倒序（新在前）+ 全量 total。
+// Thread returns the messages exchanged with a peer, id descending (newest
+// first) plus the full total.
 func (m *DirectMessageModel) Thread(userId, peer, limit, offset int64) ([]*types.DirectMessage, int64, error) {
 	pair := `(sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)`
 	var total int64
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM direct_messages WHERE `+pair, userId, peer, peer, userId).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计私信数失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to count direct messages: %w", err)
 	}
 
 	rows, err := m.db.Query(
@@ -176,7 +182,7 @@ func (m *DirectMessageModel) Thread(userId, peer, limit, offset int64) ([]*types
 		userId, peer, peer, userId, limit, offset,
 	)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询私信失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to query direct messages: %w", err)
 	}
 	defer rows.Close()
 
@@ -185,30 +191,30 @@ func (m *DirectMessageModel) Thread(userId, peer, limit, offset int64) ([]*types
 		msg := &types.DirectMessage{}
 		var isRead int64
 		if err := rows.Scan(&msg.Id, &msg.SenderId, &msg.RecipientId, &msg.Content, &isRead, &msg.CreatedAt); err != nil {
-			return nil, 0, fmt.Errorf("读取私信失败: %w", err)
+			return nil, 0, fmt.Errorf("failed to read direct message: %w", err)
 		}
 		msg.IsRead = isRead != 0
 		list = append(list, msg)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历私信失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to iterate direct messages: %w", err)
 	}
 	return list, total, nil
 }
 
-// MarkPeerRead 我收到的、来自 peer 的消息置已读；返回实际翻转行数
-// （0 = 无新消息，幂等成功）。
+// MarkPeerRead marks the messages I received from a peer as read; returns
+// the number of rows actually flipped (0 = no new messages, idempotent success).
 func (m *DirectMessageModel) MarkPeerRead(userId, peer int64) (int64, error) {
 	res, err := m.db.Exec(
 		`UPDATE direct_messages SET is_read = 1 WHERE recipient_id = ? AND sender_id = ? AND is_read = 0`,
 		userId, peer,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("标记私信已读失败: %w", err)
+		return 0, fmt.Errorf("failed to mark direct messages read: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("标记私信已读失败: %w", err)
+		return 0, fmt.Errorf("failed to mark direct messages read: %w", err)
 	}
 	return n, nil
 }
@@ -218,7 +224,7 @@ func (m *DirectMessageModel) CountUnread(userId int64) (int64, error) {
 	if err := m.db.QueryRow(
 		`SELECT COUNT(*) FROM direct_messages WHERE recipient_id = ? AND is_read = 0`, userId,
 	).Scan(&count); err != nil {
-		return 0, fmt.Errorf("统计未读私信失败: %w", err)
+		return 0, fmt.Errorf("failed to count unread direct messages: %w", err)
 	}
 	return count, nil
 }

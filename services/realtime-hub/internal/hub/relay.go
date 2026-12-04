@@ -12,25 +12,28 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Relay 跨实例投递出口：本地投递后经此广播到其他实例（nil = 单实例内存
-// 模式，现状语义）。实现方须剔除发布方自己的回环（本地已投递过）。
+// Relay is the cross-instance delivery outlet: after local delivery, frames
+// broadcast through it to the other instances (nil = single-instance in-memory
+// mode, the current behavior). Implementations must filter the publisher's own
+// loop-back (already delivered locally).
 type Relay interface {
 	Broadcast(userIds []int64, frame []byte)
 	Close() error
 }
 
-// RedisChannel 订阅频道名（所有实例共用）。
+// RedisChannel is the subscription channel name (shared by all instances).
 const RedisChannel = "realtime-hub:events"
 
-// redisEnvelope 通道载荷：frame 内嵌原始推送帧。
+// redisEnvelope is the channel payload: frame embeds the raw push frame.
 type redisEnvelope struct {
 	From    string  `json:"from"`
 	UserIds []int64 `json:"user_ids"`
 	Frame   []byte  `json:"frame"`
 }
 
-// RedisRelay Redis pub/sub 实现。发布超时/订阅断连只记日志——跨实例
-// 投递是尽力而为语义，本地投递不受影响。
+// RedisRelay is the Redis pub/sub implementation. Publish timeouts and
+// subscription drops are only logged — cross-instance delivery is best-effort,
+// local delivery is unaffected.
 type RedisRelay struct {
 	nodeID  string
 	channel string
@@ -39,8 +42,9 @@ type RedisRelay struct {
 	stop    chan struct{}
 }
 
-// NewRedisRelay 连接并订阅；ping 失败立即报错（坏地址在启动期暴露，
-// 不做静默半可用实例）。
+// NewRedisRelay connects and subscribes; a ping failure returns an error
+// immediately (bad addresses surface at startup — no silent half-available
+// instance).
 func NewRedisRelay(addr, password, channel string, deliver func(userIds []int64, frame []byte)) (*RedisRelay, error) {
 	if channel == "" {
 		return nil, fmt.Errorf("relay channel required")
@@ -65,8 +69,8 @@ func NewRedisRelay(addr, password, channel string, deliver func(userIds []int64,
 		pubsub:  rdb.Subscribe(context.Background(), channel),
 		stop:    make(chan struct{}),
 	}
-	// go-redis v9 订阅惰性建立：等订阅确认，保证本函数返回后发布的
-	// 消息不会漏收。
+	// go-redis v9 establishes subscriptions lazily: wait for the subscription
+	// confirmation so messages published after this function returns are not missed.
 	if _, err := r.pubsub.Receive(pingCtx); err != nil {
 		_ = r.Close()
 		return nil, fmt.Errorf("redis subscribe %s: %w", channel, err)
@@ -75,7 +79,8 @@ func NewRedisRelay(addr, password, channel string, deliver func(userIds []int64,
 	return r, nil
 }
 
-// readLoop 消费频道消息：剔除本实例回环后交本地投递器。
+// readLoop consumes channel messages: filters this instance's loop-back and
+// hands off to the local deliverer.
 func (r *RedisRelay) readLoop(deliver func(userIds []int64, frame []byte)) {
 	msgs := r.pubsub.Channel(redis.WithChannelSize(256))
 	for {
@@ -99,7 +104,7 @@ func (r *RedisRelay) readLoop(deliver func(userIds []int64, frame []byte)) {
 	}
 }
 
-// Broadcast 广播一帧到频道（fire-and-forget，失败仅记日志）。
+// Broadcast publishes a frame to the channel (fire-and-forget, failures only logged).
 func (r *RedisRelay) Broadcast(userIds []int64, frame []byte) {
 	payload, err := json.Marshal(redisEnvelope{From: r.nodeID, UserIds: userIds, Frame: frame})
 	if err != nil {
@@ -112,7 +117,7 @@ func (r *RedisRelay) Broadcast(userIds []int64, frame []byte) {
 	}
 }
 
-// Close 停止读取并释放连接。
+// Close stops reading and releases the connection.
 func (r *RedisRelay) Close() error {
 	close(r.stop)
 	return r.rdb.Close()

@@ -67,8 +67,8 @@ func TestLoginLogicWrongPassword(t *testing.T) {
 		Password: "wrong",
 	})
 	var he *httperr.Error
-	if !errors.As(err, &he) || he.Status != 401 || he.Message != "用户名或密码错误" {
-		t.Fatalf("err = %v, want 401 用户名或密码错误", err)
+	if !errors.As(err, &he) || he.Status != 401 || he.Message != "invalid username or password" {
+		t.Fatalf("err = %v, want 401 invalid username or password", err)
 	}
 }
 

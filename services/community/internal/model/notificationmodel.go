@@ -7,10 +7,13 @@ import (
 	"github.com/tappi/tappi/services/community/internal/types"
 )
 
-// NotificationStore 站内通知仓储接口（与 CommentStore 同款双驱动）。
-// 去噪契约：UNIQUE (user_id, actor_id, type, target_id) + INSERT OR IGNORE，
-// 同一行为者对同一目标的同类动作只产生一条通知（重复点赞不刷屏）。
-// MarkRead 有 404 语义路径（非本人/不存在），哨兵 ErrNotifNotFound。
+// NotificationStore repository interface for in-app notifications (same
+// dual-driver setup as CommentStore). Deduplication contract: UNIQUE
+// (user_id, actor_id, type, target_id) + INSERT OR IGNORE, so one actor
+// produces at most one notification per target action type (repeated likes
+// do not flood the inbox).
+// MarkRead has a 404-shaped path (not the recipient / missing row), with
+// the ErrNotifNotFound sentinel.
 type NotificationStore interface {
 	CreateNotificationsTable() error
 	Create(n *types.Notification) error
@@ -24,7 +27,8 @@ type NotificationModel struct {
 	db *sql.DB
 }
 
-// NewNotificationModel 创建通知模型（连接池钳制为 1，与其他模型共享同池）
+// NewNotificationModel creates a notification model (connection pool clamped
+// to 1, shared with the other models)
 func NewNotificationModel(db *sql.DB) *NotificationModel {
 	db.SetMaxOpenConns(1)
 	return &NotificationModel{db: db}
@@ -63,14 +67,15 @@ func (m *NotificationModel) CreateNotificationsTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建通知表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create notifications table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 	return nil
 }
 
-// Create 幂等写入通知：唯一键冲突静默忽略（SQLite INSERT OR IGNORE，
-// MySQL 语法失败回落 INSERT IGNORE，与点赞关系写入同款策略）。
+// Create idempotently inserts a notification: unique-key conflicts are
+// silently ignored (SQLite INSERT OR IGNORE, falling back to INSERT IGNORE
+// when the MySQL syntax fails, same strategy as like-relation inserts).
 func (m *NotificationModel) Create(n *types.Notification) error {
 	_, err := m.db.Exec(
 		`INSERT OR IGNORE INTO notifications (user_id, actor_id, actor_name, type, target_id, content, is_read, created_at)
@@ -85,16 +90,17 @@ func (m *NotificationModel) Create(n *types.Notification) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.UserId, n.ActorId, n.ActorName, n.Type, n.TargetId, n.Content, boolToInt(n.IsRead), n.CreatedAt,
 	); retryErr != nil {
-		return fmt.Errorf("写入通知失败（SQLite: %v；MySQL: %w）", err, retryErr)
+		return fmt.Errorf("failed to write notification (SQLite: %v; MySQL: %w)", err, retryErr)
 	}
 	return nil
 }
 
-// ListByUser 收件人通知，id 倒序（新在前）+ 全量 total。
+// ListByUser lists the recipient's notifications, id descending (newest
+// first) plus the full total.
 func (m *NotificationModel) ListByUser(userId, limit, offset int64) ([]*types.Notification, int64, error) {
 	var total int64
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE user_id = ?`, userId).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("统计通知数失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to count notifications: %w", err)
 	}
 
 	rows, err := m.db.Query(
@@ -102,7 +108,7 @@ func (m *NotificationModel) ListByUser(userId, limit, offset int64) ([]*types.No
 		userId, limit, offset,
 	)
 	if err != nil {
-		return nil, 0, fmt.Errorf("查询通知失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to query notifications: %w", err)
 	}
 	defer rows.Close()
 
@@ -113,13 +119,13 @@ func (m *NotificationModel) ListByUser(userId, limit, offset int64) ([]*types.No
 		if err := rows.Scan(
 			&n.Id, &n.UserId, &n.ActorId, &n.ActorName, &n.Type, &n.TargetId, &n.Content, &isRead, &n.CreatedAt,
 		); err != nil {
-			return nil, 0, fmt.Errorf("读取通知失败: %w", err)
+			return nil, 0, fmt.Errorf("failed to read notification: %w", err)
 		}
 		n.IsRead = isRead != 0
 		list = append(list, n)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("遍历通知失败: %w", err)
+		return nil, 0, fmt.Errorf("failed to iterate notifications: %w", err)
 	}
 	return list, total, nil
 }
@@ -129,32 +135,34 @@ func (m *NotificationModel) CountUnread(userId int64) (int64, error) {
 	if err := m.db.QueryRow(
 		`SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0`, userId,
 	).Scan(&count); err != nil {
-		return 0, fmt.Errorf("统计未读通知失败: %w", err)
+		return 0, fmt.Errorf("failed to count unread notifications: %w", err)
 	}
 	return count, nil
 }
 
 func (m *NotificationModel) MarkAllRead(userId int64) error {
 	if _, err := m.db.Exec(`UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0`, userId); err != nil {
-		return fmt.Errorf("标记通知已读失败: %w", err)
+		return fmt.Errorf("failed to mark notification read: %w", err)
 	}
 	return nil
 }
 
-// MarkRead 单条置已读：幂等（已读重标仍成功——MySQL 同值更新影响行数
-// 为 0，回落 COUNT 区分）；非本人或不存在返回 ErrNotifNotFound。
+// MarkRead marks a single notification read: idempotent (re-marking an
+// already-read row still succeeds -- MySQL's same-value update affects 0
+// rows, so it falls back to a COUNT to tell the cases apart); a row that is
+// not the recipient's or does not exist returns ErrNotifNotFound.
 func (m *NotificationModel) MarkRead(userId, id int64) error {
 	res, err := m.db.Exec(`UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?`, id, userId)
 	if err != nil {
-		return fmt.Errorf("标记通知已读失败: %w", err)
+		return fmt.Errorf("failed to mark notification read: %w", err)
 	}
 	if n, rowErr := res.RowsAffected(); rowErr == nil && n == 0 {
 		var one int
 		if err := m.db.QueryRow(`SELECT COUNT(1) FROM notifications WHERE id = ? AND user_id = ?`, id, userId).Scan(&one); err != nil {
-			return fmt.Errorf("查询通知失败: %w", err)
+			return fmt.Errorf("failed to query notification: %w", err)
 		}
 		if one == 0 {
-			return fmt.Errorf("标记通知已读失败: %w", ErrNotifNotFound)
+			return fmt.Errorf("failed to mark notification read: %w", ErrNotifNotFound)
 		}
 	}
 	return nil

@@ -54,7 +54,7 @@ func newReadOnlySvcCtx(t *testing.T) *svc.ServiceContext {
 }
 
 // TestRegisterLogic_CreateFailsReadOnly 用户名/邮箱检查（SELECT）通过后
-// INSERT 失败 → 500「注册失败」envelope，error 仍为 nil。
+// INSERT 失败 → 500 "registration failed" envelope，error 仍为 nil。
 func TestRegisterLogic_CreateFailsReadOnly(t *testing.T) {
 	l := NewRegisterLogic(context.Background(), newReadOnlySvcCtx(t))
 
@@ -66,13 +66,13 @@ func TestRegisterLogic_CreateFailsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected envelope, got error %v", err)
 	}
-	if resp.Code != 500 || resp.Message != "注册失败" {
-		t.Fatalf("code=%d message=%q, want 500 注册失败", resp.Code, resp.Message)
+	if resp.Code != 500 || resp.Message != "registration failed" {
+		t.Fatalf("code=%d message=%q, want 500 registration failed", resp.Code, resp.Message)
 	}
 }
 
 // TestUpdateUserInfoLogic_UpdateFailsReadOnly 前置 FindOne 成功后
-// UPDATE 失败 → 500「更新失败」envelope。
+// UPDATE 失败 → 500 "update failed" envelope。
 func TestUpdateUserInfoLogic_UpdateFailsReadOnly(t *testing.T) {
 	svcCtx := newReadOnlySvcCtx(t)
 	alice, err := svcCtx.UserModel.FindByUsername("alice")
@@ -89,7 +89,7 @@ func TestUpdateUserInfoLogic_UpdateFailsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected envelope, got error %v", err)
 	}
-	if resp.Code != 500 || resp.Message != "更新失败" {
-		t.Fatalf("code=%d message=%q, want 500 更新失败", resp.Code, resp.Message)
+	if resp.Code != 500 || resp.Message != "update failed" {
+		t.Fatalf("code=%d message=%q, want 500 update failed", resp.Code, resp.Message)
 	}
 }

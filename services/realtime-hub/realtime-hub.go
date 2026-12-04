@@ -1,7 +1,7 @@
-// realtime-hub：统一实时推送通道（WebSocket）。见 docs/realtime-hub.md。
+// realtime-hub: unified real-time push channel (WebSocket). See docs/realtime-hub.md.
 //
-// 刻意采用 stdlib net/http 而非 go-zero rest：WS upgrade 需要裸 Hijack，
-// 避开框架 ResponseWriter 包装层的风险。
+// Deliberately uses stdlib net/http instead of go-zero rest: the WS upgrade needs a
+// raw Hijack, avoiding the risk of the framework's ResponseWriter wrapper layer.
 package main
 
 import (
@@ -28,7 +28,8 @@ func main() {
 	}
 }
 
-// app 装配完成的推送通道：hub 与 HTTP 服务器配对（relay 关闭随 app 生命周期）。
+// app is the fully assembled push channel: hub paired with the HTTP server
+// (relay closes with the app lifecycle).
 type app struct {
 	srv   *http.Server
 	relay hub.Relay
@@ -40,8 +41,9 @@ func (a *app) stop() {
 	}
 }
 
-// newApp 装配 hub（可选 Redis 跨实例 relay）与 HTTP 服务器；配置加载失败或
-// Redis 连接失败以错误返回，不做静默半可用实例。
+// newApp assembles the hub (with an optional Redis cross-instance relay) and the
+// HTTP server; a config load or Redis connection failure returns an error —
+// no silent half-available instance.
 func newApp(configPath string) (*app, error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -73,9 +75,10 @@ func newApp(configPath string) (*app, error) {
 	return a, nil
 }
 
-// run 装配并启动服务；服务器启动后阻塞直至进程退出或出错。
-// 不设 server-level WriteTimeout——WS 为长连接，超时控制由 hub 的
-// ping/write deadline 负责。
+// run assembles and starts the service; after the server starts it blocks until
+// the process exits or errors out. No server-level WriteTimeout is set — WS
+// connections are long-lived, so timeout control is handled by the hub's
+// ping/write deadlines.
 func run(configPath string) error {
 	a, err := newApp(configPath)
 	if err != nil {

@@ -1,7 +1,8 @@
-// Package handler realtime-hub 四个端点：/health 探活、/ws 客户端握手
-// （JWT 校验后入 registry，支持 watch/unwatch/query 控制消息）、
-// /internal/publish 服务间投递、/internal/presence 服务间在线查询
-// （均 X-Internal-Token 鉴权，未配置恒 403）。
+// Package handler exposes the four realtime-hub endpoints: /health liveness probe,
+// /ws client handshake (enters the registry after JWT validation, supports
+// watch/unwatch/query control messages), /internal/publish service-to-service
+// delivery, /internal/presence service-to-service presence query (all
+// authenticated via X-Internal-Token; always 403 when unconfigured).
 package handler
 
 import (
@@ -16,7 +17,7 @@ import (
 	"github.com/tappi/tappi/services/realtime-hub/internal/hub"
 )
 
-// publishReq 服务间投递请求体。
+// publishReq is the service-to-service delivery request body.
 type publishReq struct {
 	UserIds []int64      `json:"user_ids"`
 	Event   publishEvent `json:"event"`
@@ -27,17 +28,17 @@ type publishEvent struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-// publishResp 投递结果（delivered = 实际入队连接数）。
+// publishResp is the delivery result (delivered = connections actually enqueued).
 type publishResp struct {
 	Delivered int `json:"delivered"`
 }
 
-// presenceResp 在线查询结果（与入参同序，重复 id 去重）。
+// presenceResp is the presence query result (same order as the input, duplicate ids deduplicated).
 type presenceResp struct {
 	Presence []hub.PresenceStatus `json:"presence"`
 }
 
-// Server 路由装配。
+// Server holds the route wiring.
 type Server struct {
 	hub           *hub.Hub
 	verifier      *auth.Verifier
@@ -52,9 +53,11 @@ func NewServer(h *hub.Hub, v *auth.Verifier, internalToken string) http.Handler 
 		internalToken: internalToken,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize: 1024, WriteBufferSize: 1024,
-			// JWT query 是唯一准入闸：令牌不随跨域自动携带，Origin 校验
-			// 对非浏览器客户端无意义、只会误伤浏览器（web :4173 跨源连
-			// hub/网关隧道），本地部署口径放开。
+			// The JWT query param is the only admission gate: tokens are not sent
+			// automatically cross-origin, and Origin checks are meaningless for
+			// non-browser clients while only hurting browsers (web :4173 connecting
+			// cross-origin through the hub/gateway tunnel), so it is relaxed for
+			// the local deployment setup.
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
 	}
@@ -71,8 +74,9 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// ws 浏览器 WS 无法带自定义 header，握手 token 走 query（本地部署口径）。
-// 校验失败在升级前拒绝（纯 HTTP 401），不产生半开连接。
+// ws: browsers cannot send custom headers over WS, so the handshake token goes
+// in the query (local deployment setup). Validation failures reject before
+// upgrade (plain HTTP 401), leaving no half-open connection.
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	claims, err := s.verifier.ParseToken(r.URL.Query().Get("token"))
 	if err != nil {
@@ -82,13 +86,14 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		return // Upgrade 已写回错误响应
+		return // Upgrade already wrote the error response
 	}
 	s.hub.Join(claims.UserId, conn)
 }
 
-// publish 服务间投递：内部令牌未配置时恒 403（默认拒绝）；投递为
-// fire-and-forget 语义——入队失败只计数，不回错。
+// publish delivers service-to-service: always 403 when the internal token is
+// unconfigured (deny by default); delivery is fire-and-forget — enqueue failures
+// only count, no error returned.
 func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 	if s.internalToken == "" || r.Header.Get("X-Internal-Token") != s.internalToken {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
@@ -118,8 +123,9 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, publishResp{Delivered: s.hub.SendToUsers(req.UserIds, frame)})
 }
 
-// presence 服务间在线查询：user_ids 逗号分隔（最多 200 个，超出截断）；
-// 内部令牌未配置恒 403（fail closed 同 publish）。
+// presence queries presence service-to-service: user_ids is comma-separated (at
+// most 200, truncated beyond that); always 403 when the internal token is
+// unconfigured (fail closed, same as publish).
 func (s *Server) presence(w http.ResponseWriter, r *http.Request) {
 	if s.internalToken == "" || r.Header.Get("X-Internal-Token") != s.internalToken {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})

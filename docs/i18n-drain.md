@@ -17,6 +17,10 @@
 | `services/community/internal/logic/follow/follow_user_logic.go` | 54 | notification content (`关注了你`) | user-visible notification content |
 | `services/community/internal/logic/post/like_post_logic.go` | 54 | notification content (`点赞了你的帖子《…》`) | user-visible notification content |
 | `services/community/internal/model/designmodel.go` | 16 | `DesignCategories` values `卡牌`/`放置` | stored category values / client filter keys |
+| `services/community/internal/model/designseed.go` | 14–203 (168 lines) | 12 款游戏拆解种子全文（title/category/各模板节/作者名） | user-visible seed content data |
+| `services/community/internal/model/postmodel.go` | 982–1001 (6 lines) | demo seed post titles/content/tags | user-visible seed content data |
+| `services/community/internal/model/topicmodel.go` | 315–324 (4 lines) | seed topic names/descriptions | user-visible seed content data |
+| `services/community/internal/moderation/wordfilter.go` | 16 | `DefaultBlockedWords` 词表 `赌博/诈骗/外挂/代练` | filter matching data (translating breaks the filter) |
 
 ## 批次记录
 
@@ -24,4 +28,4 @@
 | --- | --- | --- | --- | --- |
 | 1 | `services/content-service/` (production .go files) | 29 | 84d7182 | CJK zero (exempt lines registered above); tests green; CI 46256626678 success |
 | 2 | `services/community/` (production .go files, first 40 of 53) | 40 | 6623774 | CJK zero in edited files (5 exempt lines registered above); gofmt/vet clean; full-module `-race` green; CI 46985989861 success |
-| 3 | *TBD* | 13 (rest of `services/community/`) | — | — |
+| 3 | `services/community/` rest + `services/user-service/` + `services/realtime-hub/` | 40 | PENDING | — |

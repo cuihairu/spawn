@@ -1,7 +1,9 @@
-// Package analytics 向 data-panel /internal/events 投递平台事实事件
-// （GP-402/F24：register 注册、login 活跃）。契约与 game-catalog
-// notify.Publisher 同款：fire-and-forget，投递失败仅记日志；BaseURL 未
-// 配置 = no-op（数据面板未部署的环境零开销、零行为差异）。
+// Package analytics delivers platform fact events to the data-panel
+// /internal/events endpoint (GP-402/F24: register signups, login activity).
+// The contract mirrors game-catalog's notify.Publisher: fire-and-forget,
+// delivery failures are only logged; an unconfigured BaseURL means no-op
+// (zero cost and zero behavior difference in environments without the
+// data panel).
 package analytics
 
 import (
@@ -16,13 +18,14 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// 事件类型口径（与 data-panel platform_events 对齐）。
+// Event type vocabulary (aligned with the data-panel platform_events table).
 const (
 	EventRegister = "register"
 	EventLogin    = "login"
 )
 
-// Event 单条事实事件（data-panel IngestAnalyticsReq.events 元素同构）。
+// Event is a single fact event (same shape as one data-panel
+// IngestAnalyticsReq.events element).
 type Event struct {
 	EventId     string `json:"event_id"`
 	EventType   string `json:"event_type"`
@@ -31,18 +34,20 @@ type Event struct {
 	ActivityId  int64  `json:"activity_id,optional"`
 	OrderId     string `json:"order_id,optional"`
 	AmountCents int64  `json:"amount_cents,optional"`
-	// Channel GP-403 渠道标识（注册时由推广链接归因得到，空=自然流量）。
+	// Channel GP-403 channel identifier (attributed from the promo link at
+	// registration; empty = organic traffic).
 	Channel    string `json:"channel,optional"`
 	OccurredAt string `json:"occurred_at,optional"`
 }
 
-// Client 事实事件投递口（不向调用方返回错误）。
+// Client is the fact-event delivery port (never returns errors to callers).
 type Client interface {
 	Emit(e Event)
-	// EmitAsync fire-and-forget：登录等热路径用，data-panel 慢/挂时不拖
-	// 慢登录响应（超时只影响本 goroutine）。
+	// EmitAsync is fire-and-forget for hot paths such as login, so a slow or
+	// down data-panel never slows the login response (the timeout only
+	// affects this goroutine).
 	EmitAsync(e Event)
-	// Enabled 供触发路径跳过事实拼装。
+	// Enabled lets trigger paths skip fact assembly.
 	Enabled() bool
 }
 
@@ -50,13 +55,16 @@ type client struct {
 	url    string
 	token  string
 	client *http.Client
-	// outbox 非空 = 投递失败先落 outbox 待 Relay 重投（本地补偿）
+	// outbox non-nil = failed deliveries land in the outbox first for the
+	// Relay to retry (local compensation)
 	outbox *model.AnalyticsOutboxModel
 }
 
-// NewClient 构建投递客户端；baseURL 空返回 no-op（数据面板未部署时零开销）。
-// outbox 非空时启用本地补偿：先落队列再同步首投，失败留 pending 由 Relay
-// 重投（节奏与退避在 Relay 侧，队列首行立即可扫）。
+// NewClient builds the delivery client; an empty baseURL returns a no-op
+// (zero cost when the data panel is not deployed). A non-nil outbox enables
+// local compensation: enqueue first, then a synchronous first attempt;
+// failures stay pending for the Relay to retry (cadence and backoff live on
+// the Relay side; the first queue row is immediately scannable).
 func NewClient(baseURL, token string, timeoutMs int64, outbox *model.AnalyticsOutboxModel) Client {
 	if baseURL == "" {
 		return noop{}
@@ -69,9 +77,12 @@ func NewClient(baseURL, token string, timeoutMs int64, outbox *model.AnalyticsOu
 	}
 }
 
-// Emit 同步投递（超时 3s 级）：先落 outbox（幂等，写失败仅记日志仍尝试直投），
-// 再同步首投；成功标记 delivered（Relay 不再重投），失败留 pending 待 Relay
-// 重投。同步是为了触发路径可验收（测试断言 data-panel 侧收到事实）。
+// Emit delivers synchronously (3s-scale timeout): write to the outbox first
+// (idempotent; write failures are only logged and the direct attempt still
+// runs), then the synchronous first attempt; success marks delivered (the
+// Relay stops retrying), failure leaves pending for the Relay to retry.
+// Synchronous so trigger paths are acceptance-testable (tests assert the
+// data-panel side received the fact).
 func (c *client) Emit(e Event) {
 	body, err := json.Marshal(struct {
 		Events []Event `json:"events"`
@@ -96,7 +107,8 @@ func (c *client) Emit(e Event) {
 	}
 }
 
-// post 低层投递（2xx 视为受理；data-panel 摄入端按 event_id 幂等）。
+// post is the low-level delivery (2xx counts as accepted; the data-panel
+// ingest is idempotent by event_id).
 func (c *client) post(body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
@@ -119,7 +131,8 @@ func nowUTC() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// EmitAsync 异步投递（登录热路径）：event 为值拷贝，调用方可继续复用字段。
+// EmitAsync delivers asynchronously (login hot path): the event is a value
+// copy, so callers may keep reusing its fields.
 func (c *client) EmitAsync(e Event) {
 	go c.Emit(e)
 }

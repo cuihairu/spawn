@@ -78,8 +78,8 @@ func TestNewServiceContext_SqlOpenMalformedDSNPanic(t *testing.T) {
 		if r == nil {
 			t.Fatal("malformed DSN must panic at sql.Open")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "连接数据库失败") {
-			t.Fatalf("panic = %v, want 连接数据库失败", r)
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "failed to connect to database") {
+			t.Fatalf("panic = %v, want failed to connect to database", r)
 		}
 	}()
 	NewServiceContext(c)
@@ -109,8 +109,8 @@ func TestNewServiceContext_CreateUsersTableFailsPanic(t *testing.T) {
 		if r == nil {
 			t.Fatal("readonly db without users table must panic at CreateUsersTable")
 		}
-		if msg, ok := r.(string); !ok || !strings.Contains(msg, "创建用户表失败") {
-			t.Fatalf("panic = %v, want 创建用户表失败", r)
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "failed to create users table") {
+			t.Fatalf("panic = %v, want failed to create users table", r)
 		}
 	}()
 	NewServiceContext(c)
@@ -136,7 +136,7 @@ func wantPanic(t *testing.T, name, want string, fn func()) {
 func TestNewServiceContext_EmptyJWTPanic(t *testing.T) {
 	c := sqliteConfig(t)
 	c.Auth.JWTSecret = ""
-	wantPanic(t, "empty jwt", "JWT 密钥未配置", func() { NewServiceContext(c) })
+	wantPanic(t, "empty jwt", "JWT secret not configured", func() { NewServiceContext(c) })
 }
 
 // TestNewServiceContext_DevSecretWarns 内置演示密钥：大声告警后照常装配

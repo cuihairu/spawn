@@ -1,5 +1,6 @@
-// Package auth WS 握手令牌校验：与各服务同款 HS256 JWT（claims 结构与
-// community/user-service 的 utils.JWTClaims 一致，共享 JWT_SECRET）。
+// Package auth validates WS handshake tokens: the same HS256 JWT as the other
+// services (claims structure matches utils.JWTClaims in community/user-service,
+// sharing JWT_SECRET).
 package auth
 
 import (
@@ -10,14 +11,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// Claims 与各服务 utils.JWTClaims 保持一致的载荷结构。
+// Claims is the payload structure kept in sync with each service's utils.JWTClaims.
 type Claims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Verifier 共享密钥校验器。
+// Verifier validates tokens with the shared secret.
 type Verifier struct {
 	jwtSecret []byte
 }
@@ -26,7 +27,7 @@ func NewVerifier(jwtSecret string) *Verifier {
 	return &Verifier{jwtSecret: []byte(jwtSecret)}
 }
 
-// ParseToken 校验签名与有效期，返回用户 claims。
+// ParseToken verifies the signature and expiry, returning the user claims.
 func (v *Verifier) ParseToken(tokenString string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {

@@ -1,10 +1,13 @@
 package analytics
 
-// GP-402 事实事件定时重投（Relay）：扫描 outbox 中到期的 pending 行重投
-// data-panel。outbox 持久化在 SQLite/MySQL，进程重启后新实例继续扫（重启
-// 恢复），不依赖内存；data-panel 侧 UNIQUE(event_id) 摄入幂等，重投不重复
-// 计事实（at-least-once）。指数退避（封顶 6 分钟），重试耗尽置 dropped
-// 留痕；已终态行按保留窗口清理。
+// GP-402 fact-event periodic retry (Relay): scans due pending rows in the
+// outbox and re-delivers them to the data-panel. The outbox persists in
+// SQLite/MySQL, so a new instance keeps scanning after a process restart
+// (restart recovery) with no in-memory dependency; the data-panel side is
+// idempotent on UNIQUE(event_id), so retries never double-count facts
+// (at-least-once). Exponential backoff (capped at 6 minutes); once retries
+// are exhausted the row is marked dropped for traceability; terminal rows
+// are cleaned up after the retention window.
 
 import (
 	"context"
@@ -15,17 +18,18 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Relay outbox 重投循环。
+// Relay is the outbox retry loop.
 type Relay struct {
 	outbox      *model.AnalyticsOutboxModel
-	client      *client // 具体客户端（post 低层投递）；noop 时 NewRelay 返回 nil
+	client      *client // concrete client (low-level post delivery); NewRelay returns nil for noop
 	maxAttempts int
 	retention   time.Duration
 	interval    time.Duration
 }
 
-// NewRelay 构造重投循环；outbox 空或客户端非启用态（noop）返回 nil（调用方
-// 不启动扫描）。interval 为扫描周期。
+// NewRelay builds the retry loop; returns nil when the outbox is nil or the
+// client is not enabled (noop) so callers do not start scanning. interval is
+// the scan period.
 func NewRelay(outbox *model.AnalyticsOutboxModel, c Client, interval time.Duration, maxAttempts int, retention time.Duration) *Relay {
 	cc, ok := c.(*client)
 	if !ok || outbox == nil {
@@ -43,7 +47,8 @@ func NewRelay(outbox *model.AnalyticsOutboxModel, c Client, interval time.Durati
 	return &Relay{outbox: outbox, client: cc, maxAttempts: maxAttempts, retention: retention, interval: interval}
 }
 
-// RelayOnce 扫一轮到期 pending 行并逐条重投；返回 (尝试数, 成功数)。
+// RelayOnce scans one round of due pending rows and retries each; returns
+// (attempted, delivered).
 func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	if r == nil || r.outbox == nil {
 		return 0, 0
@@ -82,7 +87,8 @@ func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	return attempted, delivered
 }
 
-// Run 周期重投循环，ctx 取消即退出（进程信号面）；每轮顺带清理已终态行。
+// Run is the periodic retry loop; it exits when ctx is canceled (process
+// signal plane) and prunes terminal rows each round.
 func (r *Relay) Run(ctx context.Context) {
 	if r == nil {
 		return

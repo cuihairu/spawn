@@ -336,15 +336,15 @@ func TestLoginLogicEmptyFields(t *testing.T) {
 	svcCtx := newLogicSvcCtx(t)
 	l := NewLoginLogic(context.Background(), svcCtx)
 
-	if _, err := l.Login(&types.LoginRequest{Username: "", Password: "x"}); err == nil || err.Error() != "用户名不能为空" {
-		t.Fatalf("err = %v, want 用户名不能为空", err)
+	if _, err := l.Login(&types.LoginRequest{Username: "", Password: "x"}); err == nil || err.Error() != "username is required" {
+		t.Fatalf("err = %v, want username is required", err)
 	}
-	if _, err := l.Login(&types.LoginRequest{Username: "alice", Password: ""}); err == nil || err.Error() != "密码不能为空" {
-		t.Fatalf("err = %v, want 密码不能为空", err)
+	if _, err := l.Login(&types.LoginRequest{Username: "alice", Password: ""}); err == nil || err.Error() != "password is required" {
+		t.Fatalf("err = %v, want password is required", err)
 	}
-	// 用户不存在 → 统一报"用户名或密码错误"（不泄露存在性）
-	if _, err := l.Login(&types.LoginRequest{Username: "ghost", Password: "whatever"}); err == nil || err.Error() != "用户名或密码错误" {
-		t.Fatalf("err = %v, want 用户名或密码错误", err)
+	// user not found → uniformly reported as "invalid username or password" (do not leak existence)
+	if _, err := l.Login(&types.LoginRequest{Username: "ghost", Password: "whatever"}); err == nil || err.Error() != "invalid username or password" {
+		t.Fatalf("err = %v, want invalid username or password", err)
 	}
 }
 
@@ -392,7 +392,7 @@ func TestRegisterLogicDBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected envelope, got error %v", err)
 	}
-	if resp.Code != 500 || resp.Message != "服务器内部错误" {
+	if resp.Code != 500 || resp.Message != "internal server error" {
 		t.Fatalf("resp = %+v", resp)
 	}
 }
@@ -402,7 +402,7 @@ func TestRegisterLogicDBError(t *testing.T) {
 // HashPassword 失败的输入。该分支在 RegisterLogic 中属死代码，登记台账不硬造用例。
 // （HashPassword 直接调用的错误路径由 utils.TestHashPassword_TooLong 覆盖。）
 
-// --- GetUserRecommendations 用户不存在分支 ---
+// --- GetUserRecommendations user not found branch ---
 
 func TestGetUserRecommendationsUserMissing(t *testing.T) {
 	svcCtx := newLogicSvcCtx(t)
@@ -413,7 +413,7 @@ func TestGetUserRecommendationsUserMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if resp.Code != 404 || resp.Message != "用户不存在" {
+	if resp.Code != 404 || resp.Message != "user not found" {
 		t.Fatalf("resp = %+v", resp)
 	}
 }

@@ -70,12 +70,12 @@ func newROPostModel(t *testing.T) *PostModel {
 }
 
 // TestRemoveByModerator_ReadOnlyDBUpdateFails 只读库：getFromDB 读通过，
-// 软删 UPDATE 触雷 → 「移除帖子失败」。
+// 软删 UPDATE 触雷 → 「failed to remove post」。
 func TestRemoveByModerator_ReadOnlyDBUpdateFails(t *testing.T) {
 	m := newROPostModel(t)
 	err := m.RemoveByModerator(1)
-	if err == nil || !strings.Contains(err.Error(), "移除帖子失败") {
-		t.Fatalf("RemoveByModerator on ro db err = %v, want 移除帖子失败", err)
+	if err == nil || !strings.Contains(err.Error(), "failed to remove post") {
+		t.Fatalf("RemoveByModerator on ro db err = %v, want failed to remove post", err)
 	}
 }
 
@@ -83,8 +83,8 @@ func TestRemoveByModerator_ReadOnlyDBUpdateFails(t *testing.T) {
 func TestIncrementComments_ReadOnlyDBUpdateFails(t *testing.T) {
 	m := newROPostModel(t)
 	if _, err := m.IncrementComments(1); err == nil ||
-		!strings.Contains(err.Error(), "帖子评论计数自增失败") {
-		t.Fatalf("IncrementComments on ro db err = %v, want 帖子评论计数自增失败", err)
+		!strings.Contains(err.Error(), "failed to increment post comment count") {
+		t.Fatalf("IncrementComments on ro db err = %v, want failed to increment post comment count", err)
 	}
 }
 

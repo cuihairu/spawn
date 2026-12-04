@@ -30,21 +30,22 @@ func NewUpdateUserInfoLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Up
 }
 
 func (l *UpdateUserInfoLogic) UpdateUserInfo(req *types.UpdateUserInfoRequest) (resp *types.ApiResponse, err error) {
-	// 验证用户ID
+	// Validate user ID
 	if req.Id <= 0 {
 		return &types.ApiResponse{
 			Code:    400,
-			Message: "无效的用户ID",
+			Message: "invalid user ID",
 		}, nil
 	}
 
-	// 越权防护：JWT 中间件注入的 user_id 与目标不一致 → 403（只能改自己的资料）。
+	// Authorization guard: 403 when the user_id injected by the JWT middleware
+	// differs from the target (users may only update their own profile).
 	if authId, _ := l.ctx.Value("user_id").(int64); authId != req.Id {
-		l.Errorw("越权更新用户资料被拒", logx.Field("auth_user_id", authId), logx.Field("target_user_id", req.Id))
-		return nil, httperr.Forbidden("不能修改其他用户的资料")
+		l.Errorw("unauthorized profile update rejected", logx.Field("auth_user_id", authId), logx.Field("target_user_id", req.Id))
+		return nil, httperr.Forbidden("cannot modify another user's profile")
 	}
 
-	// 验证邮箱格式
+	// Validate email format
 	if req.Email != "" {
 		if err := utils.ValidateEmail(req.Email); err != nil {
 			return &types.ApiResponse{
@@ -54,17 +55,17 @@ func (l *UpdateUserInfoLogic) UpdateUserInfo(req *types.UpdateUserInfoRequest) (
 		}
 	}
 
-	// 查询用户是否存在
+	// Check whether the user exists
 	user, err := l.svcCtx.UserModel.FindOne(req.Id)
 	if err != nil {
-		l.Errorw("查询用户失败", logx.Field("user_id", req.Id), logx.Field("error", err))
+		l.Errorw("query user failed", logx.Field("user_id", req.Id), logx.Field("error", err))
 		return &types.ApiResponse{
 			Code:    404,
-			Message: "用户不存在",
+			Message: "user not found",
 		}, nil
 	}
 
-	// 更新用户信息
+	// Update user info
 	updateUser := &model.User{
 		Id:    req.Id,
 		Email: req.Email,
@@ -79,24 +80,24 @@ func (l *UpdateUserInfoLogic) UpdateUserInfo(req *types.UpdateUserInfoRequest) (
 	}
 
 	if err := l.svcCtx.UserModel.Update(updateUser); err != nil {
-		l.Errorf("更新用户信息失败: %v", err)
+		l.Errorf("failed to update user info: %v", err)
 		return &types.ApiResponse{
 			Code:    500,
-			Message: "更新失败",
+			Message: "update failed",
 		}, nil
 	}
 
-	// 获取更新后的用户信息
+	// Fetch the updated user info
 	updatedUser, err := l.svcCtx.UserModel.FindOne(req.Id)
 	if err != nil {
-		l.Errorf("获取更新后用户信息失败: %v", err)
+		l.Errorf("failed to fetch updated user info: %v", err)
 		return &types.ApiResponse{
 			Code:    500,
-			Message: "更新成功，但获取信息失败",
+			Message: "updated successfully but failed to fetch info",
 		}, nil
 	}
 
-	// 处理昵称
+	// Resolve nickname
 	var nickname string
 	if updatedUser.Nickname.Valid {
 		nickname = updatedUser.Nickname.String
@@ -111,11 +112,11 @@ func (l *UpdateUserInfoLogic) UpdateUserInfo(req *types.UpdateUserInfoRequest) (
 		Nickname: nickname,
 	}
 
-	l.Infow("用户信息更新成功", logx.Field("user_id", req.Id))
+	l.Infow("user info updated successfully", logx.Field("user_id", req.Id))
 
 	return &types.ApiResponse{
 		Code:    200,
-		Message: "更新成功",
+		Message: "update successful",
 		Data:    userInfo,
 	}, nil
 }

@@ -9,61 +9,61 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// AuthMiddleware JWT 认证中间件
+// AuthMiddleware JWT authentication middleware.
 func AuthMiddleware(svcCtx *svc.ServiceContext) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// 跳过不需要认证的路径
+			// Skip paths that do not require authentication.
 			if skipAuth(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			// 获取 Authorization header
+			// Read the Authorization header.
 			authHeader := r.Header.Get("Authorization")
 			if authHeader == "" {
 				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte(`{"code":401,"message":"缺少认证令牌"}`))
+				w.Write([]byte(`{"code":401,"message":"missing authentication token"}`))
 				return
 			}
 
-			// 检查 Bearer 前缀
+			// Check the Bearer prefix.
 			if !strings.HasPrefix(authHeader, "Bearer ") {
 				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte(`{"code":401,"message":"无效的令牌格式"}`))
+				w.Write([]byte(`{"code":401,"message":"invalid token format"}`))
 				return
 			}
 
-			// 提取 token
+			// Extract the token.
 			token := authHeader[7:]
 			if token == "" {
 				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte(`{"code":401,"message":"令牌不能为空"}`))
+				w.Write([]byte(`{"code":401,"message":"token must not be empty"}`))
 				return
 			}
 
-			// 验证 token
+			// Validate the token.
 			claims, err := svcCtx.Auth.ParseToken(token)
 			if err != nil {
-				logx.Errorw("令牌验证失败", logx.Field("error", err))
+				logx.Errorw("token verification failed", logx.Field("error", err))
 				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte(`{"code":401,"message":"无效的令牌"}`))
+				w.Write([]byte(`{"code":401,"message":"invalid token"}`))
 				return
 			}
 
-			// 将用户信息存储到请求上下文
+			// Store the user info in the request context.
 			ctx := context.WithValue(r.Context(), "user_id", claims.UserId)
 			ctx = context.WithValue(ctx, "username", claims.Username)
 
-			// 继续处理请求
+			// Continue processing the request.
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
 
-// skipAuth 检查是否跳过认证
+// skipAuth reports whether authentication is skipped for path.
 func skipAuth(path string) bool {
-	// 不需要认证的路径列表
+	// Paths that do not require authentication.
 	skipPaths := []string{
 		"/from/",
 		"/auth/register",

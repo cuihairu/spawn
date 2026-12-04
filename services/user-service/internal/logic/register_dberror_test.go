@@ -50,8 +50,8 @@ func TestRegisterLogic_EmailCheckError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected envelope, got error %v", err)
 	}
-	if resp.Code != 500 || resp.Message != "服务器内部错误" {
-		t.Fatalf("resp = %+v, want 500 服务器内部错误", resp)
+	if resp.Code != 500 || resp.Message != "internal server error" {
+		t.Fatalf("resp = %+v, want 500 internal server error", resp)
 	}
 }
 
@@ -89,7 +89,7 @@ func TestRegisterLogic_UsernameCheckError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected envelope, got error %v", err)
 	}
-	if resp.Code != 500 || resp.Message != "服务器内部错误" {
-		t.Fatalf("resp = %+v, want 500 服务器内部错误", resp)
+	if resp.Code != 500 || resp.Message != "internal server error" {
+		t.Fatalf("resp = %+v, want 500 internal server error", resp)
 	}
 }

@@ -523,29 +523,29 @@ func TestUserModel_ClosedDBErrors(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 
-	if _, err := m.FindByUsername("alice"); err == nil || !strings.Contains(err.Error(), "查询用户失败") {
+	if _, err := m.FindByUsername("alice"); err == nil || !strings.Contains(err.Error(), "failed to query user") {
 		t.Fatalf("FindByUsername closed-db err = %v", err)
 	}
-	if _, err := m.FindByEmail("alice@example.com"); err == nil || !strings.Contains(err.Error(), "查询用户失败") {
+	if _, err := m.FindByEmail("alice@example.com"); err == nil || !strings.Contains(err.Error(), "failed to query user") {
 		t.Fatalf("FindByEmail closed-db err = %v", err)
 	}
-	if _, err := m.FindOne(1); err == nil || !strings.Contains(err.Error(), "查询用户失败") {
+	if _, err := m.FindOne(1); err == nil || !strings.Contains(err.Error(), "failed to query user") {
 		t.Fatalf("FindOne closed-db err = %v", err)
 	}
-	if err := m.Update(&User{Id: 1, Email: "a@b.com"}); err == nil || !strings.Contains(err.Error(), "更新用户失败") {
+	if err := m.Update(&User{Id: 1, Email: "a@b.com"}); err == nil || !strings.Contains(err.Error(), "failed to update user") {
 		t.Fatalf("Update closed-db err = %v", err)
 	}
-	if _, err := m.CheckEmailExists("a@b.com"); err == nil || !strings.Contains(err.Error(), "检查邮箱失败") {
+	if _, err := m.CheckEmailExists("a@b.com"); err == nil || !strings.Contains(err.Error(), "failed to check email") {
 		t.Fatalf("CheckEmailExists closed-db err = %v", err)
 	}
-	if err := m.CreateUsersTable(); err == nil || !strings.Contains(err.Error(), "尝试了 SQLite 和 MySQL 格式") {
+	if err := m.CreateUsersTable(); err == nil || !strings.Contains(err.Error(), "tried SQLite and MySQL formats") {
 		t.Fatalf("CreateUsersTable double-failure err = %v", err)
 	}
 
 	// Create 在已关闭 DB 上：Exec 报错或 LastInsertId 报错
 	u := &User{Username: "x", Email: "x@y.com", Password: "pw"}
-	if err := m.Create(u); err == nil || !strings.Contains(err.Error(), "创建用户失败") {
-		t.Fatalf("Create closed-db err = %v, want 创建用户失败", err)
+	if err := m.Create(u); err == nil || !strings.Contains(err.Error(), "failed to create user") {
+		t.Fatalf("Create closed-db err = %v, want failed to create user", err)
 	}
 }
 

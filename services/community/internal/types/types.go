@@ -13,7 +13,7 @@ type CreatePostReq struct {
 	Title   string   `json:"title"`
 	Content string   `json:"content"`
 	Images  []string `json:"images,optional"`
-	Type    string   `json:"type,optional"` // 默认 discussion
+	Type    string   `json:"type,optional"` // defaults to discussion
 	Tags    []string `json:"tags,optional"`
 }
 
@@ -49,15 +49,15 @@ type GetFollowedPostsReq struct {
 	Offset int64 `form:"offset,optional,default=0"`
 }
 
-// GetLikedPostsReq 我的点赞（M3 个人中心）：点赞关系 join 帖子，
-// 点赞时间倒序分页，与关注流同款分页参数语义。
+// GetLikedPostsReq is my likes (M3 personal center): like relations joined with posts,
+// paged by like time descending, same pagination semantics as the followed feed.
 type GetLikedPostsReq struct {
 	Limit  int64 `form:"limit,optional,default=20"`
 	Offset int64 `form:"offset,optional,default=0"`
 }
 
-// 帖子评论（单层，parent_id 预留嵌套扩展）：reply_to_author_name 由服务端
-// 从被回复评论冗余，客户端直接展示「回复 @xxx」。
+// Post comments (single level, parent_id reserved for nested extension): reply_to_author_name is
+// denormalized server-side from the replied-to comment so clients can render "reply @xxx" directly.
 type Comment struct {
 	Id                int64  `json:"id"`
 	PostId            int64  `json:"post_id"`
@@ -83,8 +83,9 @@ type ListCommentsReq struct {
 }
 
 type DeleteCommentReq struct {
-	// 帖子路径 + 评论 id 双段：网关上 content-service 已占 /api/v1/comments/:id，
-	// 社区评论删除挂在帖子子资源下避免跨服务路由冲突。
+	// Post path + comment id two-segment: on the gateway content-service already owns
+	// /api/v1/comments/:id, so community comment deletion hangs off the post
+	// sub-resource to avoid cross-service route conflicts.
 	Id        int64 `path:"id"`
 	CommentId int64 `path:"cid"`
 }
@@ -98,8 +99,9 @@ type CommentsResp struct {
 	Total    int64      `json:"total"`
 }
 
-// 站内通知（点赞/评论/回复/关注四类）：content 冗余行为摘要供列表直接展示，
-// target_id 指向帖子/评论/被关注用户；is_read 由 read-all 端点批量翻转。
+// In-app notifications (four kinds: like/comment/reply/follow): content carries a
+// denormalized action summary for direct list rendering; target_id points at the post/comment/followed user;
+// is_read is flipped in bulk by the read-all endpoint.
 type Notification struct {
 	Id        int64  `json:"id"`
 	UserId    int64  `json:"user_id"`
@@ -130,8 +132,8 @@ type UnreadCountResp struct {
 	Count int64 `json:"count"`
 }
 
-// 举报（内容审核）：target_type 为 post/comment；status 流转
-// pending → dismissed（驳回）/ resolved（处置，内容已移除）。
+// Report (content moderation): target_type is post/comment; status flows
+// pending → dismissed (rejected) / resolved (handled, content removed).
 type Report struct {
 	Id         int64  `json:"id"`
 	ReporterId int64  `json:"reporter_id"`
@@ -169,8 +171,8 @@ type GetPostReq struct {
 	Id int64 `path:"id"`
 }
 
-// SearchPostsReq：帖子关键词搜索（标题/正文包含匹配，大小写不敏感；
-// q 为空串时返回空结果集）。
+// SearchPostsReq: post keyword search (substring match on title/body, case-insensitive;
+// an empty q returns an empty result set).
 type SearchPostsReq struct {
 	Q      string `form:"q"`
 	Limit  int64  `form:"limit,optional,default=20"`
@@ -209,21 +211,21 @@ type LikeReq struct {
 
 type Post struct {
 	Id             int64    `json:"id"`
-	TopicId        int64    `json:"topic_id"` // 所属话题ID
+	TopicId        int64    `json:"topic_id"` // owning topic id
 	AuthorId       int64    `json:"author_id"`
 	AuthorName     string   `json:"author_name,omitempty"`
 	Title          string   `json:"title"`
 	Content        string   `json:"content"`
-	Images         []string `json:"images,omitempty"` // 图片URL列表
-	Type           string   `json:"type"`             // 类型：discussion/question/share
+	Images         []string `json:"images,omitempty"` // image URL list
+	Type           string   `json:"type"`             // type: discussion/question/share
 	Tags           []string `json:"tags,omitempty"`
 	ViewCount      int64    `json:"view_count"`
 	LikeCount      int64    `json:"like_count"`
 	CommentCount   int64    `json:"comment_count"`
 	ShareCount     int64    `json:"share_count"`
-	IsPinned       bool     `json:"is_pinned"`       // 是否置顶
-	IsHot          bool     `json:"is_hot"`          // 是否热门
-	AuthorOfficial bool     `json:"author_official"` // 官方身份（GP-307：管理员发言=官方帖）
+	IsPinned       bool     `json:"is_pinned"`       // pinned or not
+	IsHot          bool     `json:"is_hot"`          // hot or not
+	AuthorOfficial bool     `json:"author_official"` // official identity (GP-307: admin posts = official posts)
 	Status         string   `json:"status"`          // draft/published/deleted
 	CreatedAt      string   `json:"created_at"`
 	UpdatedAt      string   `json:"updated_at"`
@@ -233,13 +235,13 @@ type PostResp struct {
 	Post Post `json:"post"`
 }
 
-// PinPostReq 置顶/取消置顶（GP-307，仅管理员；pinned=true 置顶）。
+// PinPostReq pins/unpins (GP-307, admin only; pinned=true pins).
 type PinPostReq struct {
 	Id     int64 `path:"id"`
 	Pinned bool  `json:"pinned,optional"`
 }
 
-// AnnouncementsReq 官方公告列表（GP-307 公告入口，公开读）。
+// AnnouncementsReq lists official announcements (GP-307 announcements entry, public read).
 type AnnouncementsReq struct {
 	Limit int64 `form:"limit,optional"`
 }
@@ -261,7 +263,7 @@ type Topic struct {
 	CoverImage    string `json:"cover_image,omitempty"`
 	PostCount     int64  `json:"post_count"`
 	FollowerCount int64  `json:"follower_count"`
-	IsOfficial    bool   `json:"is_official"` // 是否官方话题
+	IsOfficial    bool   `json:"is_official"` // official topic or not
 	CreatedAt     string `json:"created_at"`
 	UpdatedAt     string `json:"updated_at"`
 }
@@ -283,7 +285,8 @@ type UpdatePostReq struct {
 	Tags    []string `json:"tags,optional"`
 }
 
-// 站内私信：peer（对端）维度会话；is_read 仅收件方维度翻转，发件方副本不受影响。
+// In-app direct messages: conversations keyed by peer (the other side);
+// is_read flips only on the recipient side, the sender's copy is unaffected.
 type DirectMessage struct {
 	Id          int64  `json:"id"`
 	SenderId    int64  `json:"sender_id"`
@@ -317,7 +320,8 @@ type DMThreadReadReq struct {
 	PeerId int64 `path:"peer_id"`
 }
 
-// DMConversation 会话维摘要：对端 + 最后一条消息 + 未读数（按最后活跃倒序）。
+// DMConversation is the conversation-level summary: peer + last message + unread count
+// (sorted by last activity descending).
 type DMConversation struct {
 	PeerId      int64  `json:"peer_id"`
 	LastMessage string `json:"last_message"`
@@ -329,9 +333,9 @@ type DMConversationsResp struct {
 	Conversations []*DMConversation `json:"conversations"`
 }
 
-// ===== DESIGN-001 设计拆解域（策划视角游戏拆解 + 品类聚合 + 讨论区）=====
+// ===== DESIGN-001 design-breakdown domain (designer-perspective game breakdowns + category aggregation + discussion) =====
 
-// DesignBreakdown 拆解条目（列表页只回摘要字段，详情回全文）。
+// DesignBreakdown is a breakdown entry (the list page returns only summary fields, detail returns full text).
 type DesignBreakdown struct {
 	Id            int64  `json:"id"`
 	GameTitle     string `json:"game_title"`
@@ -355,7 +359,7 @@ type DesignBreakdown struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
-// DesignListReq 拆解列表（品类/精选筛选，分页）。
+// DesignListReq is the breakdown list (category/featured filters, paged).
 type DesignListReq struct {
 	Category string `form:"category,optional"`
 	Featured bool   `form:"featured,optional"`
@@ -363,29 +367,29 @@ type DesignListReq struct {
 	Offset   int64  `form:"offset,optional"`
 }
 
-// DesignListResp 拆解列表（条目仅含列表字段：id/标题/品类/摘要/作者/精选/时间）。
+// DesignListResp is the breakdown list (entries carry list fields only: id/title/category/summary/author/featured/time).
 type DesignListResp struct {
 	Items []DesignBreakdown `json:"items"`
 	Total int64             `json:"total"`
 }
 
-// DesignDetailResp 拆解详情（全文）。
+// DesignDetailResp is the breakdown detail (full text).
 type DesignDetailResp struct {
 	Breakdown DesignBreakdown `json:"breakdown"`
 }
 
-// DesignCategoriesResp 品类聚合行（品类页入口，白名单顺序）。
+// DesignCategoriesResp holds category aggregation rows (category page entry, whitelist order).
 type DesignCategoriesResp struct {
 	Categories []DesignCategoryRow `json:"categories"`
 }
 
-// DesignCategoryRow 品类 + 已发布拆解数。
+// DesignCategoryRow is a category + published breakdown count.
 type DesignCategoryRow struct {
 	Category string `json:"category"`
 	Count    int64  `json:"count"`
 }
 
-// DesignCreateReq 新建拆解（登录即可发布；字段对应拆解模板分节）。
+// DesignCreateReq creates a breakdown (any signed-in user can publish; fields map to the breakdown template sections).
 type DesignCreateReq struct {
 	GameTitle     string `json:"game_title"`
 	Category      string `json:"category"`
@@ -403,19 +407,19 @@ type DesignCreateReq struct {
 	Sources       string `json:"sources,optional"`
 }
 
-// DesignUpdateReq 编辑拆解（仅作者；字段同创建）。
+// DesignUpdateReq edits a breakdown (author only; fields same as create).
 type DesignUpdateReq struct {
 	Id int64 `path:"id"`
 	DesignCreateReq
 }
 
-// DesignFeatureReq 精选运营位（仅审核管理员）。
+// DesignFeatureReq sets the featured slot (moderation admins only).
 type DesignFeatureReq struct {
 	Id       int64 `path:"id"`
 	Featured bool  `json:"featured"`
 }
 
-// DesignComment 拆解讨论区评论。
+// DesignComment is a breakdown discussion comment.
 type DesignComment struct {
 	Id          int64  `json:"id"`
 	BreakdownId int64  `json:"breakdown_id"`
@@ -425,31 +429,31 @@ type DesignComment struct {
 	CreatedAt   string `json:"created_at"`
 }
 
-// DesignCommentCreateReq 讨论区发言。
+// DesignCommentCreateReq posts to the discussion.
 type DesignCommentCreateReq struct {
 	BreakdownId int64  `path:"id"`
 	Content     string `json:"content"`
 }
 
-// DesignCommentDeleteReq 删除自己的评论。
+// DesignCommentDeleteReq deletes the user's own comment.
 type DesignCommentDeleteReq struct {
 	BreakdownId int64 `path:"id"`
 	CommentId   int64 `path:"cid"`
 }
 
-// DesignCommentsReq 评论列表（公开读，分页）。
+// DesignCommentsReq is the comment list (public read, paged).
 type DesignCommentsReq struct {
 	BreakdownId int64 `path:"id"`
 	Limit       int64 `form:"limit,optional"`
 	Offset      int64 `form:"offset,optional"`
 }
 
-// DesignCommentsResp 评论列表响应。
+// DesignCommentsResp is the comment list response.
 type DesignCommentsResp struct {
 	Comments []DesignComment `json:"comments"`
 }
 
-// DesignPathReq 拆解路径参数（详情等 :id 端点）。
+// DesignPathReq carries breakdown path parameters (:id endpoints such as detail).
 type DesignPathReq struct {
 	Id int64 `path:"id"`
 }

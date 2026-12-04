@@ -8,34 +8,37 @@ import (
 	"time"
 )
 
-// Notifier 离线推送出口（厂商推送桥的接缝）：目标用户本实例零投递时
-// 回调，由桥接服务转厂商协议（APNs/FCM 等）。多实例（Relay 模式）下
-// 本地零投递 ≠ 离线，分布式推送决策交部署面，暂不启用。
+// Notifier is the offline push outlet (the seam for vendor push bridges): called
+// back when zero local deliveries reach the target users; the bridge service
+// converts to vendor protocols (APNs/FCM etc.). In multi-instance (Relay) mode,
+// zero local deliveries does not mean offline — the distributed push decision
+// belongs to the deployment layer, so this is not enabled for now.
 type Notifier interface {
 	NotifyOffline(userIds []int64, frame []byte)
 }
 
-// PushEnvelope webhook 请求体：frame 内嵌原始推送帧（type + payload），
-// 桥接服务自选厂商协议与限流策略。
+// PushEnvelope is the webhook request body: frame embeds the raw push frame
+// (type + payload); the bridge service picks the vendor protocol and rate-limit
+// policy.
 type PushEnvelope struct {
 	UserIds []int64         `json:"user_ids"`
 	Frame   json.RawMessage `json:"frame"`
 }
 
-// WebhookNotifier 通用 webhook 实现：fire-and-forget POST，失败仅记日志，
-// 永不影响投递主链路。
+// WebhookNotifier is the generic webhook implementation: fire-and-forget POST,
+// failures only logged, never affects the main delivery path.
 type WebhookNotifier struct {
 	url    string
 	token  string
 	client *http.Client
 }
 
-// NewWebhookNotifier token 空则不带 X-Push-Token 头。
+// NewWebhookNotifier omits the X-Push-Token header when token is empty.
 func NewWebhookNotifier(url, token string) *WebhookNotifier {
 	return &WebhookNotifier{url: url, token: token, client: &http.Client{Timeout: 3 * time.Second}}
 }
 
-// NotifyOffline 异步 POST 一次（批量 user_ids 合并单请求）。
+// NotifyOffline issues a single async POST (batched user_ids merged into one request).
 func (n *WebhookNotifier) NotifyOffline(userIds []int64, frame []byte) {
 	body, err := json.Marshal(PushEnvelope{UserIds: userIds, Frame: frame})
 	if err != nil {

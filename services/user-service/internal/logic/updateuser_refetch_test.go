@@ -10,7 +10,7 @@ import (
 )
 
 // refetchFaultStore 内嵌真实仓储，仅覆写 FindOne 注入「更新后回读」故障，
-// 触达 UpdateUserInfoLogic 更新成功后二次 FindOne 的两个分支。
+// 触达 UpdateUserInfoLogic 更新成功 (update successful) 后二次 FindOne 的两个分支。
 type refetchFaultStore struct {
 	model.UserStore
 	calls int
@@ -34,8 +34,8 @@ func (f *refetchFaultStore) FindOne(id int64) (*model.User, error) {
 	return u, nil
 }
 
-// TestUpdateUserInfoLogic_RefetchFails500 更新成功后二次回读失败
-// （生产瞬时故障；对称 DB 故障够不到此分支）→ 500「更新成功，但获取信息失败」。
+// TestUpdateUserInfoLogic_RefetchFails500 更新成功 (update successful) 后二次回读失败
+// （生产瞬时故障；对称 DB 故障够不到此分支）→ 500 "updated successfully but failed to fetch info"。
 func TestUpdateUserInfoLogic_RefetchFails500(t *testing.T) {
 	svcCtx := newLogicSvcCtx(t)
 	id := insertTestUser(t, svcCtx.DB, "alice", "alice@example.com", "hashed", "Alice")
@@ -46,8 +46,8 @@ func TestUpdateUserInfoLogic_RefetchFails500(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected envelope, got error %v", err)
 	}
-	if resp.Code != 500 || resp.Message != "更新成功，但获取信息失败" {
-		t.Fatalf("code=%d message=%q, want 500 更新成功，但获取信息失败", resp.Code, resp.Message)
+	if resp.Code != 500 || resp.Message != "updated successfully but failed to fetch info" {
+		t.Fatalf("code=%d message=%q, want 500 updated successfully but failed to fetch info", resp.Code, resp.Message)
 	}
 }
 

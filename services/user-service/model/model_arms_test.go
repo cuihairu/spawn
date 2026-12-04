@@ -3,7 +3,7 @@ package model
 // model 补漏分支：两个 outbox 的 CreateTables 双方言均失败（只读文件）、
 // Enqueue INSERT-OR-IGNORE→INSERT-IGNORE 回退闸（RAISE 触发器拦主语句与
 // 回退语句）、ListRetry 的 limit 钳位/查询失败/脏行扫描失败、Prune 写失败；
-// usermodel 的 UpdatePromoChannel 写失败与「更新成功但 FindOne 查无」失效回
+// usermodel 的 UpdatePromoChannel 写失败与「更新成功 (update successful) 但 FindOne 查无」失效回
 // 退、migratePromoChannel 的 ALTER 补列、columnPresent 无匹配收尾。
 //
 // 登记不可达（不测）：Create 的 LastInsertId 失败臂（Exec 成功后
@@ -49,11 +49,11 @@ func roDB(t *testing.T, name string) *sql.DB {
 // TestOutbox_CreateTablesBothDialectFail 只读文件上两个 outbox 的 CreateTables：
 // SQLite 方言失败后 MySQL 方言亦失败 → 返回双尝试错误。
 func TestOutbox_CreateTablesBothDialectFail(t *testing.T) {
-	if err := NewAnalyticsOutboxModel(roDB(t, "ro-analytics.db")).CreateTables(); err == nil || !strings.Contains(err.Error(), "尝试了") {
-		t.Fatalf("analytics create-readonly = %v, want 双方言失败", err)
+	if err := NewAnalyticsOutboxModel(roDB(t, "ro-analytics.db")).CreateTables(); err == nil || !strings.Contains(err.Error(), "tried SQLite and MySQL formats") {
+		t.Fatalf("analytics create-readonly = %v, want both dialects to fail", err)
 	}
-	if err := NewPromoAttrOutboxModel(roDB(t, "ro-promo.db")).CreateTables(); err == nil || !strings.Contains(err.Error(), "尝试了") {
-		t.Fatalf("promo create-readonly = %v, want 双方言失败", err)
+	if err := NewPromoAttrOutboxModel(roDB(t, "ro-promo.db")).CreateTables(); err == nil || !strings.Contains(err.Error(), "tried SQLite and MySQL formats") {
+		t.Fatalf("promo create-readonly = %v, want both dialects to fail", err)
 	}
 }
 
@@ -170,8 +170,8 @@ func TestUserModel_PromoChannelArms(t *testing.T) {
 	if err := closed.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if err := m.UpdatePromoChannel(1, "ch"); err == nil || !strings.Contains(err.Error(), "更新归因渠道失败") {
-		t.Fatalf("closed update channel = %v, want 更新归因渠道失败", err)
+	if err := m.UpdatePromoChannel(1, "ch"); err == nil || !strings.Contains(err.Error(), "failed to update promo channel") {
+		t.Fatalf("closed update channel = %v, want failed to update promo channel", err)
 	}
 
 	// 存活库上不存在 id：UPDATE 无错、FindOne 报错 → 回退只失效 id 键。
@@ -222,8 +222,8 @@ func TestUserModel_CheckUsernameExistsDBError(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if _, err := m.CheckUsernameExists("alice"); err == nil || !strings.Contains(err.Error(), "检查用户名失败") {
-		t.Fatalf("closed check username = %v, want 检查用户名失败", err)
+	if _, err := m.CheckUsernameExists("alice"); err == nil || !strings.Contains(err.Error(), "failed to check username") {
+		t.Fatalf("closed check username = %v, want failed to check username", err)
 	}
 }
 

@@ -10,45 +10,54 @@ import (
 	"github.com/tappi/tappi/services/user-service/internal/cache"
 )
 
-// User 用户模型
+// User is the user model.
 type User struct {
 	Id       int64          `json:"id"`
 	Username string         `json:"username"`
 	Email    string         `json:"email"`
-	Password string         `json:"-"` // 不返回密码
+	Password string         `json:"-"` // never returned in JSON
 	Nickname sql.NullString `json:"nickname"`
-	// PromoChannel GP-403 注册归因渠道（单层渠道 code，来自推广点击解析）；
-	// 空 = 自然流量。注册时持久化，登录事实事件携带以支持首次活跃渠道归因。
-	// 列可空（存量/未归因行 NULL），读侧归一为空串，见 FindOne 的 NullString 扫描。
+	// PromoChannel GP-403 registration attribution channel (single-level
+	// channel code, from promo click resolution); empty = organic traffic.
+	// Persisted at registration and carried on login fact events to support
+	// first-active channel attribution. The column is nullable (NULL on
+	// legacy/unattributed rows) and normalized to the empty string on read;
+	// see the NullString scan in FindOne.
 	PromoChannel string    `json:"promo_channel,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-// 缓存参数：进程内 TTL+LRU（设计决策见 docs/development-guide.md
-// 「数据库集成 → 设计决策」）。60s TTL 同时兜底任何失效遗漏的最终一致性。
+// Cache parameters: in-process TTL+LRU (design rationale in
+// docs/development-guide.md "Database integration → Design decisions").
+// The 60s TTL also bounds eventual consistency against any missed
+// invalidation.
 const (
 	defaultUserCacheTTL = 60 * time.Second
 	defaultUserCacheMax = 4096
 )
 
-// UserModel 用户数据访问层。
-// FindOne/FindByUsername/FindByEmail 读进程内缓存；Create/Update 走失效点。
-// 不做负缓存（未找到/错误不写入），CheckXxxExists 的 COUNT 恒直查数据库。
+// UserModel is the user data access layer.
+// FindOne/FindByUsername/FindByEmail read through an in-process cache;
+// Create/Update are the invalidation points. There is no negative caching
+// (misses/errors are not cached) and CheckXxxExists always queries the
+// database directly via COUNT.
 type UserModel struct {
 	db    *sql.DB
 	cache *cache.Cache[string, User]
 }
 
-// UserStore 用户仓储接口：ServiceContext 面向接口依赖，测试可注入故障实现。
+// UserStore is the user repository interface: ServiceContext depends on the
+// interface so tests can inject failure implementations.
 type UserStore interface {
 	Create(user *User) error
 	FindOne(id int64) (*User, error)
 	FindByUsername(username string) (*User, error)
 	FindByEmail(email string) (*User, error)
 	Update(user *User) error
-	// UpdatePromoChannel GP-403：持久化注册归因渠道（register 时写入，
-	// 登录事实事件读取以支持首次活跃渠道归因）。空串表示清除归因。
+	// UpdatePromoChannel GP-403: persists the registration attribution
+	// channel (written at register, read by login fact events to support
+	// first-active channel attribution). An empty string clears attribution.
 	UpdatePromoChannel(id int64, channel string) error
 	CheckUsernameExists(username string) (bool, error)
 	CheckEmailExists(email string) (bool, error)
@@ -56,7 +65,7 @@ type UserStore interface {
 
 var _ UserStore = (*UserModel)(nil)
 
-// NewUserModel 创建用户模型（缓存默认开启）
+// NewUserModel creates the user model (cache enabled by default).
 func NewUserModel(db *sql.DB) *UserModel {
 	return &UserModel{
 		db:    db,
@@ -64,19 +73,21 @@ func NewUserModel(db *sql.DB) *UserModel {
 	}
 }
 
-// 缓存键：三种键指向同一份 User 值副本（值语义，读写均无别名共享）。
+// Cache keys: all three keys point to their own copy of the User value (value
+// semantics, no aliasing between reads and writes).
 func userKeyID(id int64) string       { return "id:" + strconv.FormatInt(id, 10) }
 func userKeyUsername(u string) string { return "username:" + u }
 func userKeyEmail(e string) string    { return "email:" + e }
 
-// invalidateKeys 删除指定键组合（写路径失效点）。
+// invalidateKeys deletes the given key combination (write-path invalidation
+// point).
 func (m *UserModel) invalidateKeys(keys ...string) {
 	for _, k := range keys {
 		m.cache.Delete(k)
 	}
 }
 
-// Create 创建用户
+// Create creates a user.
 func (m *UserModel) Create(user *User) error {
 	query := `
 		INSERT INTO users (username, email, password, nickname, promo_channel, created_at, updated_at)
@@ -89,21 +100,22 @@ func (m *UserModel) Create(user *User) error {
 
 	result, err := m.db.Exec(query, user.Username, user.Email, user.Password, user.Nickname, user.PromoChannel, user.CreatedAt, user.UpdatedAt)
 	if err != nil {
-		return fmt.Errorf("创建用户失败: %w", err)
+		return fmt.Errorf("failed to create user: %w", err)
 	}
 
 	id, err := result.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("获取用户ID失败: %w", err)
+		return fmt.Errorf("failed to get user ID: %w", err)
 	}
 
 	user.Id = id
-	// 失效新行的键（负缓存不存在，通常无键可删；防御同名重建路径）
+	// Invalidate the new row's keys (no negative cache, so normally nothing to
+	// delete; guards the same-name-recreated path).
 	m.invalidateKeys(userKeyID(id), userKeyUsername(user.Username), userKeyEmail(user.Email))
 	return nil
 }
 
-// FindByUsername 根据用户名查找用户（读缓存）
+// FindByUsername finds a user by username (cache read).
 func (m *UserModel) FindByUsername(username string) (*User, error) {
 	key := userKeyUsername(username)
 	if cached, ok := m.cache.Get(key); ok {
@@ -116,17 +128,17 @@ func (m *UserModel) FindByUsername(username string) (*User, error) {
 	`
 
 	user := &User{}
-	var promo sql.NullString // promo_channel 可空（存量/未归因行 NULL），归一为空串
+	var promo sql.NullString // promo_channel is nullable (NULL on legacy/unattributed rows), normalized to the empty string
 	err := m.db.QueryRow(query, username).Scan(
 		&user.Id, &user.Username, &user.Email, &user.Password,
 		&user.Nickname, &promo, &user.CreatedAt, &user.UpdatedAt,
 	)
 
 	if err == sql.ErrNoRows {
-		return nil, errors.New("用户不存在")
+		return nil, errors.New("user not found")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询用户失败: %w", err)
+		return nil, fmt.Errorf("failed to query user: %w", err)
 	}
 
 	user.PromoChannel = promo.String
@@ -134,7 +146,7 @@ func (m *UserModel) FindByUsername(username string) (*User, error) {
 	return user, nil
 }
 
-// FindByEmail 根据邮箱查找用户（读缓存）
+// FindByEmail finds a user by email (cache read).
 func (m *UserModel) FindByEmail(email string) (*User, error) {
 	key := userKeyEmail(email)
 	if cached, ok := m.cache.Get(key); ok {
@@ -147,17 +159,17 @@ func (m *UserModel) FindByEmail(email string) (*User, error) {
 	`
 
 	user := &User{}
-	var promo sql.NullString // promo_channel 可空（存量/未归因行 NULL），归一为空串
+	var promo sql.NullString // promo_channel is nullable (NULL on legacy/unattributed rows), normalized to the empty string
 	err := m.db.QueryRow(query, email).Scan(
 		&user.Id, &user.Username, &user.Email, &user.Password,
 		&user.Nickname, &promo, &user.CreatedAt, &user.UpdatedAt,
 	)
 
 	if err == sql.ErrNoRows {
-		return nil, errors.New("用户不存在")
+		return nil, errors.New("user not found")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询用户失败: %w", err)
+		return nil, fmt.Errorf("failed to query user: %w", err)
 	}
 
 	user.PromoChannel = promo.String
@@ -165,7 +177,7 @@ func (m *UserModel) FindByEmail(email string) (*User, error) {
 	return user, nil
 }
 
-// FindOne 根据ID查找用户（读缓存）
+// FindOne finds a user by ID (cache read).
 func (m *UserModel) FindOne(id int64) (*User, error) {
 	key := userKeyID(id)
 	if cached, ok := m.cache.Get(key); ok {
@@ -185,10 +197,10 @@ func (m *UserModel) FindOne(id int64) (*User, error) {
 	)
 
 	if err == sql.ErrNoRows {
-		return nil, errors.New("用户不存在")
+		return nil, errors.New("user not found")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("查询用户失败: %w", err)
+		return nil, fmt.Errorf("failed to query user: %w", err)
 	}
 
 	user.PromoChannel = promo.String
@@ -196,13 +208,14 @@ func (m *UserModel) FindOne(id int64) (*User, error) {
 	return user, nil
 }
 
-// Update 更新用户信息（email/nickname 可变，username 不变）。
-// 失效前先读取行内旧 username/email（绕过缓存取数据库真值）：
-// 调用方常只带 Id+Email 构造部分结构，旧键必须从行内容推导。
+// Update updates user info (email/nickname mutable, username immutable).
+// Before invalidating, the row's old username/email are read (bypassing the
+// cache to get the database truth): callers often pass a partial struct with
+// only Id+Email, so the old keys must be derived from the row contents.
 func (m *UserModel) Update(user *User) error {
 	var oldUsername, oldEmail string
 	_ = m.db.QueryRow(`SELECT username, email FROM users WHERE id = ?`, user.Id).
-		Scan(&oldUsername, &oldEmail) // 读不到不影响后续 UPDATE 的错误语义
+		Scan(&oldUsername, &oldEmail) // a failed read does not change the UPDATE's error semantics below
 
 	query := `
 		UPDATE users
@@ -213,23 +226,24 @@ func (m *UserModel) Update(user *User) error {
 	user.UpdatedAt = time.Now()
 	_, err := m.db.Exec(query, user.Email, user.Nickname, user.UpdatedAt, user.Id)
 	if err != nil {
-		return fmt.Errorf("更新用户失败: %w", err)
+		return fmt.Errorf("failed to update user: %w", err)
 	}
 
 	m.invalidateKeys(
 		userKeyID(user.Id),
 		userKeyUsername(oldUsername),
 		userKeyEmail(oldEmail),
-		userKeyEmail(user.Email), // 防 A→B→A 翻转后的旧映射残留
+		userKeyEmail(user.Email), // guards against stale mappings after an A→B→A flip
 	)
 	return nil
 }
 
-// UpdatePromoChannel 持久化注册归因渠道（GP-403）。写后失效用户三键缓存，
-// 后续登录经 FindByUsername 读到新值。
+// UpdatePromoChannel persists the registration attribution channel (GP-403).
+// After the write it invalidates the user's three cache keys so subsequent
+// logins read the new value via FindByUsername.
 func (m *UserModel) UpdatePromoChannel(id int64, channel string) error {
 	if _, err := m.db.Exec(`UPDATE users SET promo_channel = ? WHERE id = ?`, channel, id); err != nil {
-		return fmt.Errorf("更新归因渠道失败: %w", err)
+		return fmt.Errorf("failed to update promo channel: %w", err)
 	}
 	u, err := m.FindOne(id)
 	if err == nil {
@@ -240,36 +254,37 @@ func (m *UserModel) UpdatePromoChannel(id int64, channel string) error {
 	return nil
 }
 
-// CheckUsernameExists 检查用户名是否存在
+// CheckUsernameExists checks whether a username exists.
 func (m *UserModel) CheckUsernameExists(username string) (bool, error) {
 	query := "SELECT COUNT(*) FROM users WHERE username = ?"
 	var count int
 	err := m.db.QueryRow(query, username).Scan(&count)
 	if err != nil {
-		return false, fmt.Errorf("检查用户名失败: %w", err)
+		return false, fmt.Errorf("failed to check username: %w", err)
 	}
 	return count > 0, nil
 }
 
-// CheckEmailExists 检查邮箱是否存在
+// CheckEmailExists checks whether an email exists.
 func (m *UserModel) CheckEmailExists(email string) (bool, error) {
 	query := "SELECT COUNT(*) FROM users WHERE email = ?"
 	var count int
 	err := m.db.QueryRow(query, email).Scan(&count)
 	if err != nil {
-		return false, fmt.Errorf("检查邮箱失败: %w", err)
+		return false, fmt.Errorf("failed to check email: %w", err)
 	}
 	return count > 0, nil
 }
 
-// CreateUsersTable 创建用户表（开发使用）
+// CreateUsersTable creates the users table (for development).
 func (m *UserModel) CreateUsersTable() error {
-	// 检查数据库类型 - 通过数据库连接字符串判断
+	// Detect the database flavor via the connection string.
 	var query string
-	// 由于 Driver() 方法不可用，我们改为通过环境变量或者配置来判断
-	// 这里使用一个简单的方法：尝试创建 SQLite 表格式，如果失败再尝试 MySQL 格式
+	// Since the Driver() method is unavailable, use the environment or config
+	// instead; here we take a simple route: try the SQLite table format first,
+	// then fall back to the MySQL format.
 
-	// 先尝试 SQLite 格式（更简单）
+	// Try the SQLite format first (simpler).
 	query = `
 		CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -285,7 +300,7 @@ func (m *UserModel) CreateUsersTable() error {
 
 	_, err := m.db.Exec(query)
 	if err != nil {
-		// 如果 SQLite 格式失败，尝试 MySQL 格式
+		// If the SQLite format fails, try the MySQL format.
 		query = `
 			CREATE TABLE IF NOT EXISTS users (
 				id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -302,17 +317,21 @@ func (m *UserModel) CreateUsersTable() error {
 		`
 		_, err = m.db.Exec(query)
 		if err != nil {
-			return fmt.Errorf("创建用户表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create users table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 
-	// 存量库补列（GP-403 注册归因渠道）：CREATE TABLE IF NOT EXISTS 不会给
-	// 已有表加列，故补一次 ALTER（列已存在视为成功，不阻断启动）。
+	// Backfill the column for existing databases (GP-403 registration
+	// attribution channel): CREATE TABLE IF NOT EXISTS never adds columns to
+	// an existing table, so follow up with an ALTER (an existing column counts
+	// as success and must not block startup).
 	return m.migratePromoChannel()
 }
 
-// migratePromoChannel 为存量 users 补 promo_channel 列（GP-403 注册归因渠道
-// 持久化；幂等：SQLite PRAGMA / MySQL SHOW COLUMNS 枚举，枚举失败跳过不阻断）。
+// migratePromoChannel adds the promo_channel column to a legacy users table
+// (GP-403 registration attribution persistence; idempotent: enumerated via
+// SQLite PRAGMA / MySQL SHOW COLUMNS, and an enumeration failure is skipped
+// without blocking).
 func (m *UserModel) migratePromoChannel() error {
 	const name = "promo_channel"
 	has := false
@@ -320,7 +339,7 @@ func (m *UserModel) migratePromoChannel() error {
 		has = columnPresent(rows, 1, name)
 		rows.Close()
 	} else if rows, err := m.db.Query(`SHOW COLUMNS FROM users`); err == nil {
-		// MySQL：SHOW COLUMNS（第 1 列为列名）
+		// MySQL: SHOW COLUMNS (column 1 holds the column name).
 		has = columnPresent(rows, 0, name)
 		rows.Close()
 	}
@@ -328,12 +347,14 @@ func (m *UserModel) migratePromoChannel() error {
 		return nil
 	}
 	if _, err := m.db.Exec(`ALTER TABLE users ADD COLUMN promo_channel VARCHAR(64)`); err != nil {
-		// 列已存在（并发）或方言差异：忽略，不阻断
+		// Column already exists (concurrent) or a dialect quirk: ignore, do
+		// not block.
 	}
 	return nil
 }
 
-// columnPresent 遍历列枚举结果集，判断指定列是否存在（读第 idx 列为列名）。
+// columnPresent walks a column-enumeration result set and reports whether the
+// named column exists (reading column idx as the column name).
 func columnPresent(rows *sql.Rows, idx int, name string) bool {
 	for rows.Next() {
 		cols, err := rows.Columns()

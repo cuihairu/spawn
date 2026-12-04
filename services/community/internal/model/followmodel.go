@@ -6,18 +6,21 @@ import (
 	"time"
 )
 
-// FollowModel 关注关系数据访问层（MySQL/SQLite 双驱动，表结构见
-// CreateFollowsTable）。单表 (user_id, target_type, target_id) 唯一约束
-// 表达两组关系（user→topic / user→user）。
-// 不加进程内缓存：关系为写多读少的关联查询，单查走唯一索引已足够；
-// Follow/Unfollow 的 bool 返回由「影响行数」判定，与原内存仓集合语义一致。
-// 连接池钳制为 1（与 TopicModel/PostModel 同款单实例假设）。
+// FollowModel data access layer for follow relations (MySQL/SQLite dual
+// driver, schema in CreateFollowsTable). A single table with a UNIQUE
+// constraint on (user_id, target_type, target_id) expresses both relation
+// kinds (user→topic / user→user).
+// No in-process cache: relations are write-heavy, read-light lookups, and a
+// single indexed query suffices; the bool return of Follow/Unfollow is
+// decided by rows affected, matching the original in-memory store's set
+// semantics. The connection pool is clamped to 1 (same single-instance
+// assumption as TopicModel/PostModel).
 type FollowModel struct {
 	db *sql.DB
 }
 
-// FollowStore 关注关系仓储接口：ServiceContext 面向接口依赖，测试可注入
-// 故障实现。
+// FollowStore repository interface for follow relations: ServiceContext
+// depends on the interface, and tests can inject failing implementations.
 type FollowStore interface {
 	FollowTopic(userId, topicId int64) bool
 	UnfollowTopic(userId, topicId int64) bool
@@ -29,14 +32,16 @@ type FollowStore interface {
 
 var _ FollowStore = (*FollowModel)(nil)
 
-// NewFollowModel 创建关注关系模型（连接池钳制为 1）
+// NewFollowModel creates a follow relation model (connection pool clamped to 1)
 func NewFollowModel(db *sql.DB) *FollowModel {
 	db.SetMaxOpenConns(1)
 	return &FollowModel{db: db}
 }
 
-// CreateFollowsTable 创建关注关系表（开发使用）。先尝试 SQLite 方言，
-// 失败回落 MySQL（双格式策略同前）；唯一索引保证重复关注写入冲突。
+// CreateFollowsTable creates the follow relations table (used in
+// development). It first tries the SQLite dialect and falls back to MySQL
+// (same dual-format strategy as before); the unique index makes duplicate
+// follow inserts conflict.
 func (m *FollowModel) CreateFollowsTable() error {
 	query := `
 		CREATE TABLE IF NOT EXISTS follows (
@@ -61,15 +66,16 @@ func (m *FollowModel) CreateFollowsTable() error {
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 		`
 		if _, err := m.db.Exec(query); err != nil {
-			return fmt.Errorf("创建关注关系表失败（尝试了 SQLite 和 MySQL 格式）: %w", err)
+			return fmt.Errorf("failed to create follows table (tried SQLite and MySQL formats): %w", err)
 		}
 	}
 
 	return nil
 }
 
-// insertFollow 写入一条关系；双方言幂等写（SQLite INSERT OR IGNORE /
-// MySQL INSERT IGNORE），冲突（已关注）返回 false。
+// insertFollow inserts a relation; both dialects write idempotently (SQLite
+// INSERT OR IGNORE / MySQL INSERT IGNORE), and a conflict (already followed)
+// returns false.
 func (m *FollowModel) insertFollow(userId int64, targetType string, targetId int64) bool {
 	now := time.Now().UTC().Format(time.RFC3339)
 
@@ -78,7 +84,7 @@ func (m *FollowModel) insertFollow(userId int64, targetType string, targetId int
 		userId, targetType, targetId, now,
 	)
 	if err != nil {
-		// SQLite 方言不被接受（MySQL 在线）：回落 MySQL 幂等写法
+		// SQLite dialect rejected (MySQL online): fall back to MySQL idempotent form
 		result, err = m.db.Exec(
 			`INSERT IGNORE INTO follows (user_id, target_type, target_id, created_at) VALUES (?, ?, ?, ?)`,
 			userId, targetType, targetId, now,
@@ -95,7 +101,7 @@ func (m *FollowModel) insertFollow(userId int64, targetType string, targetId int
 	return n == 1
 }
 
-// deleteFollow 删除一条关系；无匹配行（未关注）返回 false。
+// deleteFollow deletes a relation; no matching row (not followed) returns false.
 func (m *FollowModel) deleteFollow(userId int64, targetType string, targetId int64) bool {
 	result, err := m.db.Exec(
 		`DELETE FROM follows WHERE user_id = ? AND target_type = ? AND target_id = ?`,
@@ -112,17 +118,18 @@ func (m *FollowModel) deleteFollow(userId int64, targetType string, targetId int
 	return n == 1
 }
 
-// FollowTopic 关注话题：重复关注返回 false（幂等）。
+// FollowTopic follows a topic; a duplicate follow returns false (idempotent).
 func (m *FollowModel) FollowTopic(userId, topicId int64) bool {
 	return m.insertFollow(userId, "topic", topicId)
 }
 
-// UnfollowTopic 取消关注话题：本无关系返回 false。
+// UnfollowTopic unfollows a topic; returns false when no relation existed.
 func (m *FollowModel) UnfollowTopic(userId, topicId int64) bool {
 	return m.deleteFollow(userId, "topic", topicId)
 }
 
-// ListFollowingTopicIds 列出用户关注的话题 id，升序（与原内存仓排序一致）。
+// ListFollowingTopicIds lists the ids of topics a user follows, ascending
+// (same order as the original in-memory store).
 func (m *FollowModel) ListFollowingTopicIds(userId int64) []int64 {
 	rows, err := m.db.Query(
 		`SELECT target_id FROM follows WHERE user_id = ? AND target_type = 'topic' ORDER BY target_id`,
@@ -147,18 +154,19 @@ func (m *FollowModel) ListFollowingTopicIds(userId int64) []int64 {
 	return out
 }
 
-// FollowUser 关注用户：重复关注返回 false（幂等）。
+// FollowUser follows a user; a duplicate follow returns false (idempotent).
 func (m *FollowModel) FollowUser(userId, targetUserId int64) bool {
 	return m.insertFollow(userId, "user", targetUserId)
 }
 
-// UnfollowUser 取消关注用户：本无关系返回 false。
+// UnfollowUser unfollows a user; returns false when no relation existed.
 func (m *FollowModel) UnfollowUser(userId, targetUserId int64) bool {
 	return m.deleteFollow(userId, "user", targetUserId)
 }
 
-// ListFollowingUserIds 列出用户关注的用户 id，升序（M3 关注流：帖子作者
-// 命中集合即进关注流；排序口径与 ListFollowingTopicIds 一致）。
+// ListFollowingUserIds lists the ids of users a user follows, ascending (M3
+// follow feed: posts whose authors hit this set enter the feed; ordering
+// matches ListFollowingTopicIds).
 func (m *FollowModel) ListFollowingUserIds(userId int64) []int64 {
 	rows, err := m.db.Query(
 		`SELECT target_id FROM follows WHERE user_id = ? AND target_type = 'user' ORDER BY target_id`,
