@@ -263,4 +263,5 @@ HEAD：`bc9866d596d7c2e16fe65b08dda2a4af0a6e7596`。完整清单见 `docs/archit
 
 - [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-003（8d10723；批次 3：community 余 13 + user-service 19 + realtime-hub 8 = 40 生产文件全译注释/log/error 串，8 个测试文件断言同步（含 api-gateway/courier-adapter 存根断言跨模块同步），184 行用户可见内容（designseed 12 篇拆解全文/postmodel·topicmodel 种子/wordfilter 词表）走 `// i18n-keep` 并登记 docs/i18n-drain.md；三目录生产面 CJK 归零，gofmt/vet 干净，五模块 -race 绿（含波及的 api-gateway/courier-adapter），CI run 47273121764 success）
 
-- [ ] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-004
+- [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-004（0d3663f；批次 4：promotions 27 + pkg/resilience 4 + deploy/sandbox 2（integrator/mock-game-server 独立模块）+ user-service-rpc 1 = 34 生产文件全译注释/log/error 串，6 个测试文件断言/存根同步（含 api-gateway/courier-adapter 存根响应体跨模块同步对齐 user-service 已译文案），1 行 GP-306 预约推送文案走 `// i18n-keep` 并登记 docs/i18n-drain.md；四目录生产面 CJK 归零，gofmt/vet 干净，五模块 -race 绿 + 两独立模块 GOWORK=off build/vet 绿，CI run 47277282840 success；余 game-catalog 48/payments 43/data-panel 21/courier-adapter 21/api-gateway 21 未译）
+- [ ] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-005
