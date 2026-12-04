@@ -10,7 +10,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// ListPartnerGamesHandler 合作方自有游戏列表（含提审中/驳回）。
+// ListPartnerGamesHandler lists the partner's own games (including pending review/rejected).
 func ListPartnerGamesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		resp, err := logic.NewPartnerLogic(withClientIP(r), svcCtx).ListPartnerGames()
@@ -22,7 +22,7 @@ func ListPartnerGamesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerSubmitHandler 资料/版本提审。
+// PartnerSubmitHandler submits profile/version for review.
 func PartnerSubmitHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.PartnerSubmitRequest
@@ -39,7 +39,7 @@ func PartnerSubmitHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerCreateVersionHandler 合作方创建游戏版本。
+// PartnerCreateVersionHandler lets a partner create a game version.
 func PartnerCreateVersionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.CreateVersionRequest
@@ -56,7 +56,7 @@ func PartnerCreateVersionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerListVersionsHandler 合作方查看自有游戏版本列表。
+// PartnerListVersionsHandler lists versions of the partner's own game.
 func PartnerListVersionsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.IdPathRequest

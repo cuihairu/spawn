@@ -1,6 +1,8 @@
-// Package notify 向 community /internal/notifications 投递业务通知（GP-306：
-// 开服提醒/版本通知）。community 侧扇出落库并经 realtime-hub 远程推送。
-// Url 为空时为 no-op：community 未部署的环境零开销、零行为差异。
+// Package notify delivers business notifications to community /internal/notifications
+// (GP-306: server-open reminders / version notifications). The community side fans
+// out, persists, and pushes remotely via realtime-hub.
+// An empty Url means no-op: zero overhead and zero behavior difference in
+// environments where community is not deployed.
 package notify
 
 import (
@@ -17,7 +19,8 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Notification 单条业务通知请求（fan-out 由 community 侧完成）。
+// Notification is a single business notification request (fan-out happens on
+// the community side).
 type Notification struct {
 	UserIds   []int64 `json:"user_ids"`
 	Type      string  `json:"type"`
@@ -26,26 +29,31 @@ type Notification struct {
 	ActorName string  `json:"actor_name,omitempty"`
 }
 
-// Publisher 通知投递口。实现不向调用方返回错误：通知失败仅记日志，
-// 绝不影响主操作（与 community 落库→WS 推送同款契约）。
+// Publisher is the notification delivery port. Implementations return no error
+// to the caller: delivery failures are only logged and never affect the main
+// operation (same contract as community's persist → WS push).
 type Publisher interface {
 	Publish(n Notification)
-	// Enabled 供调用方跳过昂贵的受众查询（如跨服务拉预约人群）。
+	// Enabled lets callers skip expensive audience queries (e.g. fetching the
+	// reservation audience across services).
 	Enabled() bool
 }
 
 type publisher struct {
-	url    string // community 基址；空 = no-op
+	url    string // community base URL; empty = no-op
 	token  string
 	client *http.Client
-	// outbox 非空 = 投递失败先落 outbox 待 Relay 重投（本地补偿）。重投安全
-	// 性由 community 侧 UNIQUE(user_id, actor_id, type, target_id) 去重保证。
+	// outbox non-nil = failed deliveries are first persisted to the outbox for
+	// the Relay to redeliver (local compensation). Redelivery safety is guaranteed
+	// by the community-side UNIQUE(user_id, actor_id, type, target_id) dedup.
 	outbox *model.NotifyOutboxModel
 }
 
-// NewPublisher 构建发布器；url 空返回 no-op 实现。outbox 非空时启用本地
-// 补偿：先落队列再同步首投，失败留 pending 由 Relay 重投（节奏与退避在
-// Relay 侧，队列首行立即可扫）。
+// NewPublisher builds a publisher; an empty url returns the no-op implementation.
+// With outbox non-nil, local compensation is enabled: enqueue first, then the
+// initial synchronous delivery; on failure the row stays pending for the Relay
+// to redeliver (pacing and backoff live on the Relay side; the queue head is
+// scannable immediately).
 func NewPublisher(url, token string, outbox *model.NotifyOutboxModel) Publisher {
 	if url == "" {
 		return noop{}
@@ -58,10 +66,13 @@ func NewPublisher(url, token string, outbox *model.NotifyOutboxModel) Publisher 
 	}
 }
 
-// Publish 同步投递（3s 超时）：先落 outbox（幂等，写失败仅记日志仍尝试直投），
-// 再同步首投；成功标记 delivered（Relay 不再重投），失败留 pending 待 Relay
-// 重投。同步是为了触发路径可验收（测试断言 community 侧收到扇出）；3s 上限
-// 保证不拖慢主操作。
+// Publish delivers synchronously (3s timeout): enqueue to the outbox first
+// (idempotent; enqueue failures are only logged and direct delivery is still
+// attempted), then the initial synchronous delivery; success marks delivered
+// (the Relay will not redeliver), failure leaves pending for the Relay to
+// redeliver. Synchronous delivery keeps the trigger path acceptance-testable
+// (tests assert the community side receives the fan-out); the 3s cap guarantees
+// the main operation is not slowed down.
 func (p *publisher) Publish(n Notification) {
 	body, err := json.Marshal(n)
 	if err != nil {
@@ -85,7 +96,8 @@ func (p *publisher) Publish(n Notification) {
 	}
 }
 
-// post 低层投递（2xx 视为受理；community 侧按 (user,actor,type,target) 去重）。
+// post is the low-level delivery (2xx counts as accepted; the community side
+// dedups by (user,actor,type,target)).
 func (p *publisher) post(body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
@@ -104,8 +116,10 @@ func (p *publisher) post(body []byte) error {
 	return nil
 }
 
-// notifyKey 生成 outbox 行唯一键（随机事实 ID，与 download 事实同款：通知可
-// 重复触发，每次 Publish 为独立逻辑事件，重放依赖 community 侧去重而非派生键）。
+// notifyKey generates the unique outbox row key (random fact ID, same approach
+// as the download fact: notifications may fire repeatedly and each Publish is an
+// independent logical event; replay relies on community-side dedup rather than
+// a derived key).
 func notifyKey(notifyType string) string {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {

@@ -19,8 +19,8 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// DownloadResult 受控下载的已校验产物：版本记录 + 已打开的包体只读句柄。
-// 文件句柄由 handler 层负责关闭（defer File.Close）。
+// DownloadResult validated artifacts of a controlled download: the version record plus an opened read-only package handle.
+// The file handle is closed by the handler layer (defer File.Close).
 type DownloadResult struct {
 	Version *model.GameVersion
 	File    *os.File
@@ -43,51 +43,52 @@ func NewDownloadVersionLogic(ctx context.Context, svcCtx *svc.ServiceContext) *D
 	}
 }
 
-// Download GP-105 受控下载读取侧：只放行「游戏匹配 + 已发布 + 平台托管」的
-// 版本；不存在/未发布/跨游戏一律 404，不泄露版本存在性。包体未托管在平台
-// （合作方只登记了外部 storage_url）返回 409，客户端改走商店链接（F08）。
+// Download GP-105 controlled download read side: only admits versions that are
+// "game-matching + published + platform-hosted"; missing/unpublished/cross-game all return 404 without
+// leaking version existence. If the package is not hosted on the platform (the partner only registered
+// an external storage_url) it returns 409 so the client falls back to the store link (F08).
 func (l *DownloadVersionLogic) Download(gameId, versionId, channel string) (*DownloadResult, error) {
 	if l.svcCtx.PackageStore == nil {
-		return nil, newAPIError(http.StatusInternalServerError, "包体存储未配置")
+		return nil, newAPIError(http.StatusInternalServerError, "package storage not configured")
 	}
-	// GP-002 能力门：game-catalog 未接线 courier-adapter（CourierDownload nil）
-	// = 不门控（no-op，部署面未接线不打断既有下载）；接线后该游戏未开通
-	// 平台包体下载能力 → 403 拒下载（fail-closed，缺映射/查询失败亦拒，
-	// 与 login/payment/support 能力门同口径）。
+	// GP-002 capability gate: game-catalog not wired to courier-adapter (CourierDownload nil)
+	// = no gating (no-op; an unwired deployment does not break existing downloads); once wired, a game
+	// without platform package-download capability → 403 download refused (fail-closed; a missing
+	// mapping or query failure is also refused, same policy as the login/payment/support capability gates).
 	if l.svcCtx.CourierDownload != nil {
 		enabled, err := l.svcCtx.CourierDownload.DownloadEnabled(gameId)
 		if err != nil {
 			l.Errorf("resolve download capability for game %s failed: %v", gameId, err)
-			return nil, newAPIError(http.StatusBadGateway, "下载能力解析失败")
+			return nil, newAPIError(http.StatusBadGateway, "failed to resolve download capability")
 		}
 		if !enabled {
-			return nil, newAPIError(http.StatusForbidden, "该游戏未开通包体下载")
+			return nil, newAPIError(http.StatusForbidden, "package download is not enabled for this game")
 		}
 	}
 	v, err := l.svcCtx.AdminRepository.GetVersion(versionId)
 	if errors.Is(err, model.ErrVersionNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "版本不存在或未发布")
+		return nil, newAPIError(http.StatusNotFound, "version not found or not published")
 	}
 	if err != nil {
 		l.Errorf("get version failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询版本失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query versions")
 	}
 	if v.GameId != gameId || v.Status != model.VersionStatusPublished {
-		return nil, newAPIError(http.StatusNotFound, "版本不存在或未发布")
+		return nil, newAPIError(http.StatusNotFound, "version not found or not published")
 	}
 	if !strings.HasPrefix(v.StorageUrl, store.PackageURLScheme) {
-		return nil, newAPIError(http.StatusConflict, "包体未托管在平台，请使用存储地址或商店链接")
+		return nil, newAPIError(http.StatusConflict, "package is not hosted on the platform, use the storage URL or store link instead")
 	}
 	f, size, err := l.svcCtx.PackageStore.Open(v.Id)
 	if errors.Is(err, store.ErrPackageNotFound) {
 		l.Errorf("package file missing for %s (storage_url=%s)", v.Id, v.StorageUrl)
-		return nil, newAPIError(http.StatusInternalServerError, "包体文件缺失")
+		return nil, newAPIError(http.StatusInternalServerError, "package file missing")
 	}
 	if err != nil {
 		l.Errorf("open package failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "读取包体失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to read package")
 	}
-	// handler 关闭句柄前先解析扩展名/时间戳，避免用后读
+	// Parse extension/timestamp before the handler closes the handle, to avoid use-after-close
 	ext := strings.TrimPrefix(strings.TrimPrefix(v.StorageUrl, store.PackageURLScheme), v.Id)
 	if !strings.HasPrefix(ext, ".") {
 		ext = ".bin"
@@ -106,14 +107,14 @@ func (l *DownloadVersionLogic) Download(gameId, versionId, channel string) (*Dow
 	}, nil
 }
 
-// emitDownload GP-402/F24：包体下载事实事件（漏斗阶段）。每次成功开启
-// 下载记一条（下载可重复，故 event_id 用随机事实 ID 而非派生键）；
-// fire-and-forget，不阻塞流式响应。GP-403：带 channel 时事件携带渠道标识
-// （渠道看漏斗/渠道包效果），并额外记一条渠道包下载计数。
+// emitDownload GP-402/F24: package download fact event (funnel stage). Records one entry per successful
+// download start (downloads are repeatable, so event_id uses a random fact ID instead of a derived key);
+// fire-and-forget, does not block the streaming response. GP-403: with a channel, the event carries the
+// channel identifier (channels watch funnel/channel-package effectiveness) and an extra channel-package download count is recorded.
 func (l *DownloadVersionLogic) emitDownload(gameId, channel string) {
 	channel = strings.TrimSpace(channel)
 	if channel != "" {
-		// 渠道包追踪：无效渠道不阻断下载（RecordDownloadClick 内部吞掉错误）
+		// Channel package tracking: an invalid channel does not block the download (RecordDownloadClick swallows errors internally)
 		NewPromoLogic(l.ctx, l.svcCtx).RecordDownloadClick(&types.PromoDownloadClickRequest{
 			Channel: channel, GameId: gameId,
 		})

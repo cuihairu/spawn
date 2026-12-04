@@ -1,9 +1,9 @@
 package logic
 
-// GP-401 游戏评价（F04）：玩家评分（1-5 星覆盖式）、长评（一游戏一评）、
-// 评价举报（一人一评一报）、开发者回复（合作方自有游戏，官方单条）。
-// 公开读仅对已上架游戏开放（与详情同口径，不泄露未上架游戏的存在性）；
-// 管理处置走举报队列（dismiss 驳回 / remove 移除评价）。
+// GP-401 game reviews (F04): player ratings (1-5 stars, overwrite style), long reviews (one per game),
+// review reports (one report per reviewer per review), developer replies (partner-owned games, single official reply).
+// Public reads are open only for listed games (same rule as game detail, never leaking the existence of unlisted games);
+// admin handling goes through the report queue (dismiss / remove the review).
 
 import (
 	"context"
@@ -19,8 +19,8 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// 评价域长度口径：长评 10-4000 字（与列宽一致），举报理由 1-500 字，
-// 开发者回复 1-2000 字。
+// Review domain length limits: long review 10-4000 characters (matches the column width), report reason 1-500 characters,
+// developer reply 1-2000 characters.
 const (
 	reviewContentMinRunes = 10
 	reviewContentMaxRunes = 4000
@@ -47,43 +47,43 @@ func (l *UserReviewLogic) userID() int64 {
 	return id
 }
 
-// visibleGame 公开评价域入口的可见性口径：游戏存在且已上架，否则 404
-// （不区分「不存在」与「未上架」，不泄露存在性）。
+// visibleGame visibility rule for the public review entry points: the game must exist and be listed, else 404
+// ("not found" and "not listed" are indistinguishable, never leaking existence).
 func (l *UserReviewLogic) visibleGame(gameID string) error {
 	g, err := l.svcCtx.GameRepository.Get(gameID)
 	if err != nil {
 		if errors.Is(err, model.ErrGameNotFound) {
-			return newAPIError(http.StatusNotFound, "游戏不存在")
+			return newAPIError(http.StatusNotFound, "game not found")
 		}
 		l.Errorf("query game failed: %v", err)
-		return newAPIError(http.StatusInternalServerError, "查询游戏失败")
+		return newAPIError(http.StatusInternalServerError, "failed to query game")
 	}
 	if g.Status != model.GameStatusApproved {
-		return newAPIError(http.StatusNotFound, "游戏不存在")
+		return newAPIError(http.StatusNotFound, "game not found")
 	}
 	return nil
 }
 
-// Rate 玩家评分（覆盖式；返回写入值与最新聚合）。
+// Rate player rating (overwrite style; returns the written value and the latest aggregate).
 func (l *UserReviewLogic) Rate(req *types.RateGameRequest) (*types.RateGameResponse, error) {
 	userID := l.userID()
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	if req.Rating < 1 || req.Rating > 5 {
-		return nil, newAPIError(http.StatusBadRequest, "评分须为 1-5 星")
+		return nil, newAPIError(http.StatusBadRequest, "rating must be 1-5 stars")
 	}
 	if err := l.visibleGame(req.Id); err != nil {
 		return nil, err
 	}
 	if err := l.svcCtx.AdminRepository.UpsertUserRating(req.Id, userID, req.Rating); err != nil {
 		l.Errorf("upsert rating game %s user %d failed: %v", req.Id, userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "写入评分失败")
+		return nil, newAPIError(http.StatusInternalServerError, "write rating failed")
 	}
 	summary, err := l.svcCtx.AdminRepository.GetRatingSummary(req.Id)
 	if err != nil {
 		l.Errorf("query rating summary failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询评分失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query rating")
 	}
 	return &types.RateGameResponse{
 		GameId:  req.Id,
@@ -92,24 +92,24 @@ func (l *UserReviewLogic) Rate(req *types.RateGameRequest) (*types.RateGameRespo
 	}, nil
 }
 
-// validateReviewContent 长评正文长度口径（首尾空白裁剪后按 rune 计）。
+// validateReviewContent long-review content length rule (counted in runes after trimming leading/trailing whitespace).
 func validateReviewContent(content string) (string, error) {
 	c := strings.TrimSpace(content)
 	n := len([]rune(c))
 	if n < reviewContentMinRunes {
-		return "", newAPIError(http.StatusBadRequest, "评价内容不能少于 10 字")
+		return "", newAPIError(http.StatusBadRequest, "review content must be at least 10 characters")
 	}
 	if n > reviewContentMaxRunes {
-		return "", newAPIError(http.StatusBadRequest, "评价内容不能超过 4000 字")
+		return "", newAPIError(http.StatusBadRequest, "review content must not exceed 4000 characters")
 	}
 	return c, nil
 }
 
-// CreateReview 发长评（一游戏一评，重复 409；已有评改走 PUT）。
+// CreateReview posts a long review (one per game, duplicate 409; editing an existing review goes through PUT).
 func (l *UserReviewLogic) CreateReview(req *types.CreateGameReviewRequest) (*types.UserReviewView, error) {
 	userID := l.userID()
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	content, err := validateReviewContent(req.Content)
 	if err != nil {
@@ -123,19 +123,19 @@ func (l *UserReviewLogic) CreateReview(req *types.CreateGameReviewRequest) (*typ
 	})
 	if err != nil {
 		if errors.Is(err, model.ErrUserReviewExists) {
-			return nil, newAPIError(http.StatusConflict, "已评价过该游戏，请改用编辑")
+			return nil, newAPIError(http.StatusConflict, "already reviewed this game, please edit the existing review instead")
 		}
 		l.Errorf("create review game %s user %d failed: %v", req.Id, userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "发布评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "publish review failed")
 	}
 	return toTypesUserReview(r), nil
 }
 
-// UpdateReview 作者改评（非本人按不存在处理，不泄露他人评价的可编辑性）。
+// UpdateReview the author edits their review (someone else's review is treated as not found, never leaking its editability).
 func (l *UserReviewLogic) UpdateReview(req *types.UpdateGameReviewRequest) (*types.UserReviewView, error) {
 	userID := l.userID()
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	content, err := validateReviewContent(req.Content)
 	if err != nil {
@@ -144,27 +144,27 @@ func (l *UserReviewLogic) UpdateReview(req *types.UpdateGameReviewRequest) (*typ
 	current, err := l.svcCtx.AdminRepository.GetUserReview(req.ReviewId)
 	if err != nil {
 		if errors.Is(err, model.ErrUserReviewNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "评价不存在")
+			return nil, newAPIError(http.StatusNotFound, "review not found")
 		}
 		l.Errorf("get review %d failed: %v", req.ReviewId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query review failed")
 	}
 	if current.GameId != req.Id || current.UserId != userID || current.DeletedAt != "" {
-		return nil, newAPIError(http.StatusNotFound, "评价不存在")
+		return nil, newAPIError(http.StatusNotFound, "review not found")
 	}
 	updated, err := l.svcCtx.AdminRepository.UpdateUserReview(req.ReviewId, content)
 	if err != nil {
 		l.Errorf("update review %d failed: %v", req.ReviewId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "更新评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "update review failed")
 	}
-	// 单查无评分 JOIN：回读作者当前评分补齐视图
+	// the single query has no rating JOIN: read back the author's current rating to complete the view
 	if rating, rerr := l.svcCtx.AdminRepository.GetUserRating(req.Id, userID); rerr == nil {
 		updated.Rating = rating
 	}
 	return toTypesUserReview(updated), nil
 }
 
-// ListReviews 公开长评列表（新在前，带作者评分与开发者回复）。
+// ListReviews public long-review list (newest first, with author rating and developer reply).
 func (l *UserReviewLogic) ListReviews(req *types.GameReviewListRequest) (*types.GameReviewListResponse, error) {
 	if err := l.visibleGame(req.Id); err != nil {
 		return nil, err
@@ -173,7 +173,7 @@ func (l *UserReviewLogic) ListReviews(req *types.GameReviewListRequest) (*types.
 	items, total, err := l.svcCtx.AdminRepository.ListUserReviewsByGame(req.Id, limit, offset, req.Sort == "votes")
 	if err != nil {
 		l.Errorf("list reviews game %s failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query review failed")
 	}
 	out := make([]types.UserReviewView, 0, len(items))
 	for _, r := range items {
@@ -182,78 +182,78 @@ func (l *UserReviewLogic) ListReviews(req *types.GameReviewListRequest) (*types.
 	return &types.GameReviewListResponse{Items: out, Total: total, Limit: int64(limit), Offset: int64(offset)}, nil
 }
 
-// VoteReview 长评有用票（一人一评一票，幂等；重复投不重复计数）。评价须
-// 属该游戏且未被移除，否则 404。
+// VoteReview helpful vote on a long review (one vote per user per review, idempotent; repeat votes do not double count). The review
+// must belong to the game and not be removed, else 404.
 func (l *UserReviewLogic) VoteReview(req *types.VoteGameReviewRequest) (*types.VoteGameReviewResponse, error) {
 	userID := l.userID()
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	if err := l.visibleGame(req.Id); err != nil {
 		return nil, err
 	}
 	votes, err := l.svcCtx.AdminRepository.VoteReview(req.Id, req.ReviewId, userID)
 	if errors.Is(err, model.ErrUserReviewNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "评价不存在")
+		return nil, newAPIError(http.StatusNotFound, "review not found")
 	}
 	if err != nil {
 		l.Errorf("vote review %d user %d failed: %v", req.ReviewId, userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "投票失败")
+		return nil, newAPIError(http.StatusInternalServerError, "vote failed")
 	}
 	return &types.VoteGameReviewResponse{ReviewId: req.ReviewId, Votes: votes, Voted: true}, nil
 }
 
-// UnvoteReview 取消长评有用票（幂等：未投过也返回最新票数）。
+// UnvoteReview withdraws a helpful vote (idempotent: returns the latest count even without a prior vote).
 func (l *UserReviewLogic) UnvoteReview(req *types.VoteGameReviewRequest) (*types.VoteGameReviewResponse, error) {
 	userID := l.userID()
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	if err := l.visibleGame(req.Id); err != nil {
 		return nil, err
 	}
 	votes, err := l.svcCtx.AdminRepository.UnvoteReview(req.Id, req.ReviewId, userID)
 	if errors.Is(err, model.ErrUserReviewNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "评价不存在")
+		return nil, newAPIError(http.StatusNotFound, "review not found")
 	}
 	if err != nil {
 		l.Errorf("unvote review %d user %d failed: %v", req.ReviewId, userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "取消投票失败")
+		return nil, newAPIError(http.StatusInternalServerError, "unvote failed")
 	}
 	return &types.VoteGameReviewResponse{ReviewId: req.ReviewId, Votes: votes, Voted: false}, nil
 }
 
-// ReportReview 举报长评（幂等：重复举报返回既有记录 created=false）。
+// ReportReview reports a long review (idempotent: a repeat report returns the existing record, created=false).
 func (l *UserReviewLogic) ReportReview(req *types.ReportGameReviewRequest) (*types.ReportGameReviewResponse, error) {
 	userID := l.userID()
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
-		return nil, newAPIError(http.StatusBadRequest, "举报理由不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "report reason must not be empty")
 	}
 	if len([]rune(reason)) > reportReasonMaxRunes {
-		return nil, newAPIError(http.StatusBadRequest, "举报理由不能超过 500 字")
+		return nil, newAPIError(http.StatusBadRequest, "report reason must not exceed 500 characters")
 	}
 	if err := l.visibleGame(req.Id); err != nil {
 		return nil, err
 	}
 	current, err := l.svcCtx.AdminRepository.GetUserReview(req.ReviewId)
 	if err != nil || current.GameId != req.Id || current.DeletedAt != "" {
-		return nil, newAPIError(http.StatusNotFound, "评价不存在")
+		return nil, newAPIError(http.StatusNotFound, "review not found")
 	}
 	r, created, err := l.svcCtx.AdminRepository.CreateReviewReport(&model.ReviewReport{
 		ReviewId: req.ReviewId, GameId: req.Id, ReporterId: userID, Reason: reason,
 	})
 	if err != nil {
 		l.Errorf("create review report review %d user %d failed: %v", req.ReviewId, userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "提交举报失败")
+		return nil, newAPIError(http.StatusInternalServerError, "submit report failed")
 	}
 	return &types.ReportGameReviewResponse{Id: r.Id, Created: created}, nil
 }
 
-// ReplyReview 开发者回复（合作方仅限自有游戏；官方单条，重复调用覆盖更新）。
+// ReplyReview developer reply (partners limited to their own games; single official reply, repeat calls overwrite).
 func (l *UserReviewLogic) ReplyReview(req *types.ReplyGameReviewRequest) (*types.UserReviewView, error) {
 	partnerID, err := l.partnerIDOf()
 	if err != nil {
@@ -261,25 +261,25 @@ func (l *UserReviewLogic) ReplyReview(req *types.ReplyGameReviewRequest) (*types
 	}
 	content := strings.TrimSpace(req.Content)
 	if content == "" {
-		return nil, newAPIError(http.StatusBadRequest, "回复内容不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "reply content must not be empty")
 	}
 	if len([]rune(content)) > devReplyMaxRunes {
-		return nil, newAPIError(http.StatusBadRequest, "回复内容不能超过 2000 字")
+		return nil, newAPIError(http.StatusBadRequest, "reply content must not exceed 2000 characters")
 	}
 	if err := l.ownGameOf(partnerID, req.Id); err != nil {
 		return nil, err
 	}
 	current, err := l.svcCtx.AdminRepository.GetUserReview(req.ReviewId)
 	if err != nil || current.GameId != req.Id || current.DeletedAt != "" {
-		return nil, newAPIError(http.StatusNotFound, "评价不存在")
+		return nil, newAPIError(http.StatusNotFound, "review not found")
 	}
 	userID, _ := l.ctx.Value("user_id").(int64)
 	updated, err := l.svcCtx.AdminRepository.UpsertDevReply(req.ReviewId, userID, content)
 	if err != nil {
 		l.Errorf("upsert dev reply review %d failed: %v", req.ReviewId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "写入回复失败")
+		return nil, newAPIError(http.StatusInternalServerError, "write reply failed")
 	}
-	// 单查无评分 JOIN：回读作者当前评分补齐视图
+	// the single query has no rating JOIN: read back the author's current rating to complete the view
 	if rating, rerr := l.svcCtx.AdminRepository.GetUserRating(req.Id, current.UserId); rerr == nil {
 		updated.Rating = rating
 	}
@@ -287,37 +287,37 @@ func (l *UserReviewLogic) ReplyReview(req *types.ReplyGameReviewRequest) (*types
 	return toTypesUserReview(updated), nil
 }
 
-// partnerIDOf 取当前账号绑定合作方 id；未绑定 403。
+// partnerIDOf returns the partner id bound to the current account; 403 when unbound.
 func (l *UserReviewLogic) partnerIDOf() (int64, error) {
 	userID := l.userID()
 	_, partnerID, err := l.svcCtx.AdminRepository.GetRoleWithPartner(userID)
 	if err != nil {
 		l.Errorf("query role binding failed: %v", err)
-		return 0, newAPIError(http.StatusForbidden, "当前账号未绑定合作方")
+		return 0, newAPIError(http.StatusForbidden, "current account is not bound to a partner")
 	}
 	if partnerID <= 0 {
-		return 0, newAPIError(http.StatusForbidden, "当前账号未绑定合作方")
+		return 0, newAPIError(http.StatusForbidden, "current account is not bound to a partner")
 	}
 	return partnerID, nil
 }
 
-// ownGameOf 校验游戏归属当前合作方（active）；与 PartnerLogic.ownGame 同款语义。
+// ownGameOf verifies the game belongs to the current partner (active); same semantics as PartnerLogic.ownGame.
 func (l *UserReviewLogic) ownGameOf(partnerID int64, gameID string) error {
 	ownership, err := l.svcCtx.AdminRepository.GetOwnership(gameID)
 	if err != nil {
 		if errors.Is(err, model.ErrOwnershipMissing) {
-			return newAPIError(http.StatusNotFound, "游戏不存在")
+			return newAPIError(http.StatusNotFound, "game not found")
 		}
 		l.Errorf("query game ownership failed: %v", err)
-		return newAPIError(http.StatusInternalServerError, "查询游戏归属失败")
+		return newAPIError(http.StatusInternalServerError, "failed to query game ownership")
 	}
 	if ownership.PartnerId != partnerID || ownership.Status != model.OwnershipActive {
-		return newAPIError(http.StatusForbidden, "该游戏不属于当前合作方")
+		return newAPIError(http.StatusForbidden, "this game does not belong to the current partner")
 	}
 	return nil
 }
 
-// audit 记录操作审计（合作方/管理动作；失败仅记日志）。
+// audit writes the operation audit (partner/admin actions; failure only logged).
 func (l *UserReviewLogic) audit(action, resourceType, resourceID, before, after string) {
 	actorID, _ := l.ctx.Value("user_id").(int64)
 	role, _ := l.ctx.Value("role").(string)
@@ -335,15 +335,15 @@ func formatInt(v int64) string {
 	return strconvFormatInt(v)
 }
 
-// ---- 管理面：举报队列处置 ----
+// ---- admin side: report queue handling ----
 
-// ListReviewReports 管理举报队列（status 空为全部）。
+// ListReviewReports admin report queue (empty status = all).
 func (l *UserReviewLogic) ListReviewReports(req *types.ListReviewReportsRequest) (*types.ReviewReportsListResponse, error) {
 	limit, offset := clampPage(req.Limit, req.Offset, 100)
 	items, total, err := l.svcCtx.AdminRepository.ListReviewReports(strings.TrimSpace(req.Status), limit, offset)
 	if err != nil {
 		l.Errorf("list review reports failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询举报队列失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query report queue failed")
 	}
 	out := make([]types.ReviewReportView, 0, len(items))
 	for _, r := range items {
@@ -352,8 +352,8 @@ func (l *UserReviewLogic) ListReviewReports(req *types.ListReviewReportsRequest)
 	return &types.ReviewReportsListResponse{Items: out, Total: total}, nil
 }
 
-// HandleReviewReport 处置举报：dismiss 驳回（评价保留）；remove 移除评价
-// （同评其余未决举报一并结案，队列不留悬空未决项）。未决才可处置，已处置 409。
+// HandleReviewReport handles a report: dismiss keeps the review; remove deletes the review
+// (other pending reports on the same review are closed together, leaving no dangling pending items in the queue). Only pending reports can be handled; already handled 409.
 func (l *UserReviewLogic) HandleReviewReport(req *types.HandleReviewReportRequest) (*types.ReviewReportView, error) {
 	var status string
 	var action string
@@ -363,27 +363,27 @@ func (l *UserReviewLogic) HandleReviewReport(req *types.HandleReviewReportReques
 	case "remove":
 		status, action = model.ReviewReportResolved, "review_report_remove"
 	default:
-		return nil, newAPIError(http.StatusBadRequest, "处置动作须为 dismiss/remove")
+		return nil, newAPIError(http.StatusBadRequest, "action must be dismiss/remove")
 	}
 	report, err := l.svcCtx.AdminRepository.GetReviewReport(req.Id)
 	if err != nil {
 		if errors.Is(err, model.ErrReviewReportNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "举报不存在")
+			return nil, newAPIError(http.StatusNotFound, "report not found")
 		}
 		l.Errorf("get review report %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询举报失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query report failed")
 	}
 	actorID, _ := l.ctx.Value("user_id").(int64)
 	ok, err := l.svcCtx.AdminRepository.DecideReviewReportIfPending(req.Id, actorID, status)
 	if err != nil {
 		l.Errorf("decide review report %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "处置举报失败")
+		return nil, newAPIError(http.StatusInternalServerError, "handle report failed")
 	}
 	if !ok {
-		return nil, newAPIError(http.StatusConflict, "该举报已处置")
+		return nil, newAPIError(http.StatusConflict, "this report has already been handled")
 	}
-	// GP-401 处置结果通知受众：remove 需在删除/结案前捕获评价作者与同评其余
-	// 未决举报人（结案后不再可查），二者均取不到时静默降级（无通知不阻断）。
+	// GP-401 notification audience for the handling result: remove must capture the review author and the other
+	// pending reporters of the same review before deletion/closure (no longer queryable afterwards); when neither is available, degrade silently (no notification, no blocking).
 	var authorID int64
 	var siblingReporters []int64
 	if req.Action == "remove" {
@@ -401,7 +401,7 @@ func (l *UserReviewLogic) HandleReviewReport(req *types.HandleReviewReportReques
 	if req.Action == "remove" {
 		if err := l.svcCtx.AdminRepository.DeleteUserReview(report.ReviewId); err != nil {
 			l.Errorf("delete review %d failed: %v", report.ReviewId, err)
-			return nil, newAPIError(http.StatusInternalServerError, "移除评价失败")
+			return nil, newAPIError(http.StatusInternalServerError, "remove review failed")
 		}
 		if err := l.svcCtx.AdminRepository.ResolvePendingReportsForReview(report.ReviewId, actorID); err != nil {
 			l.Errorf("resolve sibling reports review %d failed: %v", report.ReviewId, err)
@@ -410,60 +410,60 @@ func (l *UserReviewLogic) HandleReviewReport(req *types.HandleReviewReportReques
 	final, err := l.svcCtx.AdminRepository.GetReviewReport(req.Id)
 	if err != nil {
 		l.Errorf("reload review report %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询举报失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query report failed")
 	}
 	l.audit(action, "review_report", formatInt(req.Id), toJSON(toTypesReviewReport(report)), toJSON(toTypesReviewReport(final)))
-	// GP-401 举报处置通知回路：dismiss 告知举报人评价保留；remove 告知各举报人
-	// （含同评自动结案的）评价已移除、并告知评价作者。fire-and-forget，失败仅记
-	// 日志，绝不回改处置结果（与 game_launch/game_version 同款契约）。
+	// GP-401 report handling notification loop: dismiss tells reporters the review was kept; remove tells each reporter
+	// (including auto-closed same-review ones) the review was removed, and tells the review author. Fire-and-forget;
+	// failure is only logged and never rewrites the handling result (same contract as game_launch/game_version).
 	if req.Action == "dismiss" {
 		l.notifyReviewReportResult(report.ReviewId, distinctPositive([]int64{report.ReporterId}),
-			"您的举报已复核：该评价未违反社区规范，评价保留")
+			"您的举报已复核：该评价未违反社区规范，评价保留") // i18n-keep
 	} else {
 		reporters := append([]int64{report.ReporterId}, siblingReporters...)
 		l.notifyReviewReportResult(report.ReviewId, distinctPositive(reporters),
-			"您的举报已复核：该评价已被移除")
+			"您的举报已复核：该评价已被移除") // i18n-keep
 		l.notifyReviewRemoved(report.ReviewId, authorID)
 	}
 	return toTypesReviewReport(final), nil
 }
 
-// RestoreReview 恢复被移除的评价（管理面，platform_admin/operator）：清软删
-// 标记回公开列表，内容与开发者回复原样保留；已恢复/不存在 → 409/404。
+// RestoreReview restores a removed review (admin side, platform_admin/operator): clears the soft-delete
+// flag back into the public list, keeping content and developer reply intact; already restored/not found → 409/404.
 func (l *UserReviewLogic) RestoreReview(req *types.RestoreReviewRequest) (*types.UserReviewView, error) {
 	r, err := l.svcCtx.AdminRepository.GetUserReview(req.Id)
 	if err != nil {
 		if errors.Is(err, model.ErrUserReviewNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "评价不存在")
+			return nil, newAPIError(http.StatusNotFound, "review not found")
 		}
 		l.Errorf("get review %d for restore failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query review failed")
 	}
 	if r.DeletedAt == "" {
-		return nil, newAPIError(http.StatusConflict, "评价未被移除，无需恢复")
+		return nil, newAPIError(http.StatusConflict, "review not removed, nothing to restore")
 	}
 	ok, err := l.svcCtx.AdminRepository.RestoreUserReview(req.Id)
 	if err != nil {
 		l.Errorf("restore review %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "恢复评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "restore review failed")
 	}
 	if !ok {
-		// 并发：已被他人恢复或行已不存在
-		return nil, newAPIError(http.StatusConflict, "评价已恢复或不存在")
+		// concurrency: already restored by someone else or the row is gone
+		return nil, newAPIError(http.StatusConflict, "review already restored or not found")
 	}
 	updated, err := l.svcCtx.AdminRepository.GetUserReview(req.Id)
 	if err != nil {
 		l.Errorf("reload review %d after restore failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "读取评价失败")
+		return nil, newAPIError(http.StatusInternalServerError, "read review failed")
 	}
 	l.audit("review_restore", "game_user_review", formatInt(req.Id), toJSON(toTypesUserReview(r)), toJSON(toTypesUserReview(updated)))
-	// GP-401 恢复通知：告知作者评价已恢复（与移除通知对称；未配置 no-op）。
+	// GP-401 restore notification: tells the author the review was restored (symmetric with the removal notification; no-op when not configured).
 	l.notifyReviewRestored(req.Id, updated.UserId)
 	return toTypesUserReview(updated), nil
 }
 
-// notifyReviewReportResult 向举报人扇出处置结论（community /internal/notifications，
-// 未配置时 no-op 跳过）。
+// notifyReviewReportResult fans the handling result out to reporters (community /internal/notifications,
+// no-op skip when not configured).
 func (l *UserReviewLogic) notifyReviewReportResult(reviewId int64, reporters []int64, content string) {
 	if !l.svcCtx.Notify.Enabled() || len(reporters) == 0 {
 		return
@@ -474,29 +474,29 @@ func (l *UserReviewLogic) notifyReviewReportResult(reviewId int64, reporters []i
 	})
 }
 
-// notifyReviewRemoved 向评价作者扇出评价被移除通知。
+// notifyReviewRemoved fans the review-removed notification out to the review author.
 func (l *UserReviewLogic) notifyReviewRemoved(reviewId, authorID int64) {
 	if !l.svcCtx.Notify.Enabled() || authorID <= 0 {
 		return
 	}
 	l.svcCtx.Notify.Publish(notify.Notification{
 		UserIds: []int64{authorID}, Type: "review_removed", TargetId: reviewId,
-		Content: "您的评价因收到有效举报，已被移除",
+		Content: "您的评价因收到有效举报，已被移除", // i18n-keep
 	})
 }
 
-// notifyReviewRestored 向评价作者扇出评价被恢复通知（与移除通知对称）。
+// notifyReviewRestored fans the review-restored notification out to the review author (symmetric with the removal notification).
 func (l *UserReviewLogic) notifyReviewRestored(reviewId, authorID int64) {
 	if !l.svcCtx.Notify.Enabled() || authorID <= 0 {
 		return
 	}
 	l.svcCtx.Notify.Publish(notify.Notification{
 		UserIds: []int64{authorID}, Type: "review_restored", TargetId: reviewId,
-		Content: "您被移除的评价已恢复，可在游戏页重新查看",
+		Content: "您被移除的评价已恢复，可在游戏页重新查看", // i18n-keep
 	})
 }
 
-// distinctPositive 去重并剔除非正 user id（通知受众容错：0/负 id 不投递）。
+// distinctPositive deduplicates and drops non-positive user ids (notification audience tolerance: 0/negative ids are not delivered).
 func distinctPositive(ids []int64) []int64 {
 	seen := make(map[int64]struct{}, len(ids))
 	out := make([]int64, 0, len(ids))

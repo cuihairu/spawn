@@ -1,11 +1,12 @@
 package courierdownload
 
-// GP-002 映射 download 能力查询客户端：game-catalog 受控包体下载前经
-// courier-adapter S2S GET /internal/games/:id/mapping（X-Internal-Token）
-// 查询该游戏是否开通「平台包体下载」能力（能力按需开通，与联运标签解耦，
-// 见 courier-integration-design §2.1）。未配置 BaseURL 时 NewClient 返回
-// nil，调用方按 no-op 处理（不门控，保持既有下载行为）——部署面未接线
-// 时不因新依赖把既有下载打断。
+// GP-002 mapping download capability query client: before a game-catalog controlled
+// package download, query courier-adapter via S2S GET /internal/games/:id/mapping
+// (X-Internal-Token) whether the game has the "platform package download" capability
+// enabled (capabilities are enabled on demand, decoupled from partner tags,
+// see courier-integration-design §2.1). With BaseURL unconfigured, NewClient returns
+// nil and the caller treats it as a no-op (ungated, keeps existing download behavior) —
+// an unwired deployment must not break existing downloads over the new dependency.
 
 import (
 	"encoding/json"
@@ -17,17 +18,17 @@ import (
 	"time"
 )
 
-// ErrMappingNotFound 游戏未配置 Courier 映射（未接入）。
+// ErrMappingNotFound the game has no Courier mapping configured (not onboarded).
 var ErrMappingNotFound = errors.New("courier mapping not found")
 
-// Client courier-adapter 内部映射端点客户端。
+// Client is a client for the courier-adapter internal mapping endpoint.
 type Client struct {
 	baseURL string
 	token   string
 	http    *http.Client
 }
 
-// NewClient baseURL 为空返回 nil（未接线 = 调用方 no-op）。
+// NewClient returns nil when baseURL is empty (unwired = caller-side no-op).
 func NewClient(baseURL, token string, timeout time.Duration) *Client {
 	if baseURL == "" {
 		return nil
@@ -45,8 +46,9 @@ type mappingResponse struct {
 	} `json:"capabilities"`
 }
 
-// DownloadEnabled 查询游戏是否开通平台包体下载能力。404（未映射）= false
-// 无错（未接入即未开通）；非 200 = 错误（调用方 fail-closed）。
+// DownloadEnabled queries whether the game has the platform package download
+// capability enabled. 404 (unmapped) = false without error (not onboarded means not
+// enabled); non-200 = error (caller fails closed).
 func (c *Client) DownloadEnabled(spawnGameID string) (bool, error) {
 	req, err := http.NewRequest(http.MethodGet,
 		c.baseURL+"/internal/games/"+url.PathEscape(spawnGameID)+"/mapping", nil)
@@ -71,7 +73,7 @@ func (c *Client) DownloadEnabled(spawnGameID string) (bool, error) {
 	}
 	var m mappingResponse
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return false, fmt.Errorf("courier-adapter mapping 响应非 JSON: %w", err)
+		return false, fmt.Errorf("courier-adapter mapping response is not JSON: %w", err)
 	}
 	return m.Capabilities.Download, nil
 }

@@ -1,7 +1,9 @@
 package handler
 
-// GP-306 开服预约 handler：玩家预约/取消/我的预约（平台 JWT，player 即可）+
-// S2S 预约人群查询（X-Internal-Token 守卫，供 promotions 活动通知拉受众）。
+// GP-306 server launch reservation handlers: player reserve/cancel/my
+// reservations (platform JWT, player role suffices) + S2S reservation audience
+// query (X-Internal-Token guard, so promotions campaign notifications can
+// fetch the audience).
 
 import (
 	"encoding/json"
@@ -56,8 +58,9 @@ func MyReservationsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// InternalReservationUsersHandler GET /internal/games/:id/reservation-users：
-// X-Internal-Token 校验先于 body 解析；令牌未配置恒 403（fail-closed）。
+// InternalReservationUsersHandler GET /internal/games/:id/reservation-users:
+// X-Internal-Token is validated before body parsing; an unconfigured token
+// always returns 403 (fail-closed).
 func InternalReservationUsersHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svcCtx.Config.Internal.Token == "" || r.Header.Get("X-Internal-Token") != svcCtx.Config.Internal.Token {

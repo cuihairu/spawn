@@ -1031,7 +1031,7 @@ func (m *AdminModel) DecideReview(id, reviewerId int64, decision, reason string)
 		if _, err2 := m.GetReview(id); err2 != nil {
 			return nil, err2
 		}
-		return nil, errors.New("该提审已审结")
+		return nil, errors.New("submission already decided")
 	}
 	return m.GetReview(id)
 }
@@ -1144,7 +1144,7 @@ func (m *AdminModel) PublishVersion(id string) (*GameVersion, error) {
 		return nil, err
 	}
 	if v.Status != VersionStatusApproved {
-		return nil, errors.New("仅已过审版本可发布")
+		return nil, errors.New("only approved versions can be published")
 	}
 	if v.VersionCode > 0 {
 		var latestCode int64
@@ -1152,7 +1152,7 @@ func (m *AdminModel) PublishVersion(id string) (*GameVersion, error) {
 			`SELECT COALESCE(MAX(version_code), 0) FROM game_versions WHERE game_id = ? AND status = ?`,
 			v.GameId, VersionStatusPublished).Scan(&latestCode)
 		if err == nil && latestCode > v.VersionCode {
-			return nil, errors.New("不能发布低于当前已发布版本的渠道包")
+			return nil, errors.New("cannot publish a package version lower than the currently published version")
 		}
 		if err != nil && err != sql.ErrNoRows {
 			return nil, fmt.Errorf("查询已发布版本失败: %w", err)
@@ -1168,7 +1168,7 @@ func (m *AdminModel) RevokeVersion(id string) (*GameVersion, error) {
 		return nil, err
 	}
 	if v.Status != VersionStatusPublished {
-		return nil, errors.New("仅已发布版本可撤回")
+		return nil, errors.New("only published versions can be revoked")
 	}
 	return m.SetVersionStatus(id, VersionStatusRevoked, "")
 }

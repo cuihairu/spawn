@@ -242,7 +242,7 @@ func TestAdminModel_InvalidRoleRow(t *testing.T) {
 }
 
 // DecideReview 未决记录不存在：UPDATE 影响 0 行 → GetReview 报 ErrReviewNotFound
-// → 原样返回（区别于「该提审已审结」）。
+// → 原样返回（区别于「submission already decided」）。
 func TestAdminModel_DecideReviewNotFound(t *testing.T) {
 	m := newTestAdminModel(t)
 	_, err := m.DecideReview(9999, 1, ReviewApprove, "")

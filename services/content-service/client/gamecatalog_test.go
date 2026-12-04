@@ -116,7 +116,7 @@ func TestGetGameById_Non200Status(t *testing.T) {
 	t.Parallel()
 
 	cl := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "游戏不存在", http.StatusNotFound)
+		http.Error(w, "game not found", http.StatusNotFound)
 	})
 
 	game, err := cl.GetGameById(context.Background(), "missing")
@@ -328,7 +328,7 @@ func TestGetGameById_NoRetryOnClientError(t *testing.T) {
 
 	cl := newTestServerWithOptions(t, func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		http.Error(w, "游戏不存在", http.StatusNotFound)
+		http.Error(w, "game not found", http.StatusNotFound)
 	}, opts)
 
 	game, err := cl.GetGameById(context.Background(), "missing")
@@ -581,7 +581,7 @@ func TestGetGameById_HalfOpenProbeClientErrorRecovers(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		http.Error(w, "游戏不存在", http.StatusNotFound)
+		http.Error(w, "game not found", http.StatusNotFound)
 	}, opts)
 
 	for i := 0; i < 2; i++ {

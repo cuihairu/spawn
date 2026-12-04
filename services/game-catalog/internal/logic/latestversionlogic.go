@@ -26,24 +26,24 @@ func NewLatestVersionLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Lat
 	}
 }
 
-// Latest GP-105 公开读取游戏当前已发布版本元数据（受控下载入口）：
-// 客户端先取 latest 再决定「平台下载（downloadable）」或「商店链接承接（F08）」。
-// storage_url 是内部托管细节，公开视图一律置空。
+// Latest GP-105 public read of a game's currently published version metadata (controlled download entry):
+// the client fetches latest first, then chooses "platform download (downloadable)" or "store link handoff (F08)".
+// storage_url is an internal hosting detail and is always blanked in the public view.
 func (l *LatestVersionLogic) Latest(gameId string) (*types.LatestVersionResponse, error) {
 	if _, err := l.svcCtx.GameRepository.Get(gameId); err != nil {
 		if errors.Is(err, model.ErrGameNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "游戏不存在")
+			return nil, newAPIError(http.StatusNotFound, "game not found")
 		}
 		l.Errorf("get game failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询游戏失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query game")
 	}
 	v, err := l.svcCtx.AdminRepository.GetLatestPublishedVersion(gameId)
 	if errors.Is(err, model.ErrVersionNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "暂无已发布版本")
+		return nil, newAPIError(http.StatusNotFound, "no published version yet")
 	}
 	if err != nil {
 		l.Errorf("get latest published version failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询版本失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query versions")
 	}
 	out := toVersion(v)
 	out.StorageUrl = ""

@@ -1,8 +1,10 @@
 package handler
 
-// GP-403 单层渠道推广 handler（F22）：渠道登记/变更历史（管理面）、推广链接
-// 落地解析与渠道包下载登记（公开/玩家面）、S2S 归因解析（user-service 注册
-// 时携带 click_id 回调，X-Internal-Token 守卫，不进网关）。
+// GP-403 single-tier channel promo handlers (F22): channel registration/change
+// history (admin side), promo link landing resolution and channel package
+// download tracking (public/player side), and S2S attribution resolution
+// (user-service calls back with click_id on registration; X-Internal-Token
+// guard, not exposed through the gateway).
 
 import (
 	"encoding/json"
@@ -15,7 +17,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// ---- 管理面：渠道登记与变更历史 ----
+// ---- Admin side: channel registration and change history ----
 
 func CreatePromoChannelHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -87,8 +89,8 @@ func SetPromoChannelStatusHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PromoChannelStatsHandler GET /admin/promo/channels/:code/stats：渠道包/
-// 渠道效果计数（点击/下载/归因人数）。
+// PromoChannelStatsHandler GET /admin/promo/channels/:code/stats: channel
+// package / channel effectiveness counters (clicks/downloads/attribution).
 func PromoChannelStatsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.ChannelStatsRequest
@@ -106,11 +108,12 @@ func PromoChannelStatsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 公开/玩家面：推广链接落地与渠道包下载 ----
+// ---- Public/player side: promo link landing and channel package download ----
 
-// ResolvePromoLinkHandler GET /promo/resolve?channel=&click_id=&game_id=：
-// 推广链接落地即记一条点击（归因窗口起算点），公开免登录（落地页可能在
-// 登录前打开）；无效/停用渠道 404。
+// ResolvePromoLinkHandler GET /promo/resolve?channel=&click_id=&game_id=:
+// a promo link landing records one click (the attribution window start point);
+// public and login-free (landing pages may open before login). Invalid or
+// disabled channels return 404.
 func ResolvePromoLinkHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.ResolvePromoLinkRequest
@@ -128,8 +131,9 @@ func ResolvePromoLinkHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PromoDownloadClickHandler POST /promo/download-click?channel=&game_id=：
-// 渠道包下载登记（渠道包追踪计数）。渠道无效时不阻断，仅不计计数。
+// PromoDownloadClickHandler POST /promo/download-click?channel=&game_id=:
+// channel package download tracking (channel package tracking counter).
+// An invalid channel does not block the request; it is simply not counted.
 func PromoDownloadClickHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.PromoDownloadClickRequest
@@ -142,11 +146,12 @@ func PromoDownloadClickHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- S2S：归因解析（user-service 注册时回调） ----
+// ---- S2S: attribution resolution (user-service callback on registration) ----
 
-// InternalResolveClickHandler POST /internal/promo/clicks/:clickId/resolve：
-// X-Internal-Token 校验先于 body 解析；令牌未配置恒 403（fail-closed）。
-// 返回该点击的渠道与是否在归因窗口内（窗口判定在 model 层）。
+// InternalResolveClickHandler POST /internal/promo/clicks/:clickId/resolve:
+// X-Internal-Token is validated before body parsing; an unconfigured token
+// always returns 403 (fail-closed). Returns the click's channel and whether it
+// falls inside the attribution window (window decision lives in the model layer).
 func InternalResolveClickHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svcCtx.Config.Internal.Token == "" ||

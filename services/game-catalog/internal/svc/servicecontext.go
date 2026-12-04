@@ -31,39 +31,43 @@ type ServiceContext struct {
 	AdminRepository model.AdminStore
 	PackageStore    *store.LocalPackageStore
 	Auth            *utils.Auth
-	// Notify GP-306 业务通知发布口（community /internal/notifications）；
-	// COMMUNITY_URL 未配置时为 no-op。
+	// Notify GP-306 business notification publisher (community
+	// /internal/notifications); no-op when COMMUNITY_URL is not configured.
 	Notify notify.Publisher
-	// AnalyticsSvc GP-402 经营分析事实投递口（data-panel /internal/events）；
-	// DATA_PANEL_URL 未配置时为 no-op。
+	// AnalyticsSvc GP-402 analytics fact delivery client (data-panel
+	// /internal/events); no-op when DATA_PANEL_URL is not configured.
 	AnalyticsSvc analytics.Client
-	// AnalyticsRelay GP-402 outbox 重投循环；nil = DATA_PANEL_URL 未配置
-	// （no-op，不启动）。
+	// AnalyticsRelay GP-402 outbox redelivery loop; nil = DATA_PANEL_URL not
+	// configured (no-op, not started).
 	AnalyticsRelay *analytics.Relay
-	// AnalyticsOutbox GP-402 事实事件本地补偿队列（始终建表；未启用时不写行）。
+	// AnalyticsOutbox GP-402 local compensation queue for fact events (table always
+	// created; no rows written while disabled).
 	AnalyticsOutbox *model.AnalyticsOutboxModel
-	// NotifyRelay GP-306/401 业务通知 outbox 重投循环；nil = COMMUNITY_URL
-	// 未配置（no-op，不启动）。
+	// NotifyRelay GP-306/401 business notification outbox redelivery loop; nil =
+	// COMMUNITY_URL not configured (no-op, not started).
 	NotifyRelay *notify.Relay
-	// NotifyOutbox GP-306/401 业务通知本地补偿队列（始终建表；未启用时不写行）。
+	// NotifyOutbox GP-306/401 business notification local compensation queue (table
+	// always created; no rows written while disabled).
 	NotifyOutbox *model.NotifyOutboxModel
-	// CourierDownload GP-002 download 能力查询（受控包体下载门）；
-	// nil = COURIER_ADAPTER_URL 未配置（no-op，不门控）。
+	// CourierDownload GP-002 download capability query (controlled package download
+	// gate); nil = COURIER_ADAPTER_URL not configured (no-op, not gated).
 	CourierDownload *courierdownload.Client
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	// GP-004 生产接入：JWT 密钥启动期守卫。空密钥拒绝启动；内置演示密钥
-	// （源码可见，可伪造任意用户令牌）大声告警，除本地开发外须以 JWT_SECRET 覆盖。
+	// GP-004 production hardening: JWT secret startup guard. An empty secret
+	// refuses to start; the built-in demo secret (visible in source, can forge any
+	// user's token) logs a loud warning and must be overridden with JWT_SECRET
+	// outside local development.
 	if err := utils.ValidateJWTSecret(c.Auth.JWTSecret); err != nil {
 		panic(err.Error())
 	}
 	if c.Auth.JWTSecret == utils.WellKnownDevJWTSecret {
-		logx.Errorf("正在使用内置演示 JWT 密钥：除本地开发外必须以 JWT_SECRET 环境变量覆盖，否则任何人可伪造登录令牌")
+		logx.Errorf("using the built-in demo JWT secret: it must be overridden with the JWT_SECRET env var outside local development, otherwise anyone can forge login tokens")
 	}
 
-	// DSN 含 file: 或 .db → SQLite（开发/测试），否则 MySQL（与
-	// user-service.NewServiceContext 同款探测）。
+	// DSN containing file: or .db → SQLite (dev/test), otherwise MySQL (same probe
+	// as user-service.NewServiceContext).
 	var db *sql.DB
 	var err error
 
@@ -71,8 +75,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if strings.Contains(dataSource, "file:") || strings.Contains(dataSource, ".db") {
 		dataSource = ensureSQLiteDir(dataSource)
 		db, err = sql.Open("sqlite3", dataSource)
-		// SQLite 单写者：限制单连接串行化全部访问，防并发写触发
-		// SQLITE_BUSY（P1-3 修复）；MySQL 由连接池并发（InnoDB 行锁）。
+		// SQLite single writer: a single connection serializes all access,
+		// preventing concurrent writes from hitting SQLITE_BUSY (P1-3 fix); MySQL
+		// uses the connection pool for concurrency (InnoDB row locks).
 		if err == nil {
 			db.SetMaxOpenConns(1)
 		}
@@ -80,53 +85,59 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		db, err = sql.Open("mysql", dataSource)
 	}
 	if err != nil {
-		panic(fmt.Sprintf("连接数据库失败: %v", err))
+		panic(fmt.Sprintf("connect database failed: %v", err))
 	}
 
-	// 启动期连通性检查，失败快速终止
+	// Startup connectivity check; terminate fast on failure
 	if err := db.Ping(); err != nil {
-		panic(fmt.Sprintf("数据库连接测试失败: %v", err))
+		panic(fmt.Sprintf("database connection test failed: %v", err))
 	}
 
 	gameModel := model.NewGameModel(db)
 	adminModel := model.NewAdminModel(db)
 
-	// 建表 + 空表写入内嵌种子（首次启动初始化演示目录）
+	// Create tables + seed empty tables with embedded data (first boot initializes
+	// the demo catalog)
 	if err := gameModel.CreateGamesTable(); err != nil {
-		panic(fmt.Sprintf("创建游戏表失败: %v", err))
+		panic(fmt.Sprintf("create games table failed: %v", err))
 	}
 	if err := gameModel.SeedIfEmpty(); err != nil {
-		panic(fmt.Sprintf("初始化游戏种子数据失败: %v", err))
+		panic(fmt.Sprintf("initialize game seed data failed: %v", err))
 	}
-	// 运营后台表（GP-103：角色/归属/提审/版本/审计）
+	// Ops admin tables (GP-103: roles / ownership / review submission / versions /
+	// audit)
 	if err := adminModel.CreateAdminTables(); err != nil {
-		panic(fmt.Sprintf("创建运营后台表失败: %v", err))
+		panic(fmt.Sprintf("create admin tables failed: %v", err))
 	}
-	// 引导管理员：配置的账号 id（逗号分隔）幂等写为 platform_admin
+	// Bootstrap admins: configured account ids (comma separated) are idempotently
+	// written as platform_admin
 	for _, raw := range strings.Split(c.Auth.AdminUserIds, ",") {
 		uid, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		if err != nil || uid <= 0 {
 			continue
 		}
 		if err := adminModel.SetRole(uid, model.RolePlatformAdmin, 0); err != nil {
-			panic(fmt.Sprintf("引导管理员角色失败（user %d）: %v", uid, err))
+			panic(fmt.Sprintf("bootstrap admin role failed (user %d): %v", uid, err))
 		}
 	}
 
-	// 包体存储（GP-105）：目录未配置（测试装配）时保持 nil，
-	// 上传/下载端点以「包体存储未配置」拒绝，不 panic。
+	// Package store (GP-105): keep nil when the directory is not configured (test
+	// assembly); upload/download endpoints reject with "package store not
+	// configured" instead of panicking.
 	var packageStore *store.LocalPackageStore
 	if c.Package.Dir != "" {
 		ps, err := store.NewLocalPackageStore(c.Package.Dir)
 		if err != nil {
-			panic(fmt.Sprintf("初始化包体存储失败: %v", err))
+			panic(fmt.Sprintf("initialize package store failed: %v", err))
 		}
 		packageStore = ps
 	}
 
-	// GP-402 经营分析事实投递（DATA_PANEL_URL 未配置 = no-op）：失败先落
-	// outbox（幂等持久化），由 Relay 定时重投；outbox 表始终建（后续部署
-	// 补数据面板时免迁移），未启用时不写行。
+	// GP-402 analytics fact delivery (DATA_PANEL_URL not configured = no-op):
+	// failures are first persisted to the outbox (idempotent persistence) and the
+	// Relay redelivers on a schedule; the outbox table is always created (no
+	// migration needed when the data panel is deployed later), no rows written
+	// while disabled.
 	analyticsOutbox := model.NewAnalyticsOutboxModel(db)
 	if err := analyticsOutbox.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create analytics outbox tables: %v", err))
@@ -138,10 +149,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		int(c.Analytics.OutboxMaxAttempts),
 		time.Hour*time.Duration(c.Analytics.OutboxRetentionHours))
 
-	// GP-306/401 业务通知投递（COMMUNITY_URL 未配置 = no-op）：失败先落
-	// outbox（幂等持久化），由 Relay 定时重投；outbox 表始终建（后续部署
-	// 补 community 时免迁移），未启用时不写行。重投安全由 community 侧
-	// UNIQUE(user_id, actor_id, type, target_id) 去重保证。
+	// GP-306/401 business notification delivery (COMMUNITY_URL not configured =
+	// no-op): failures are first persisted to the outbox (idempotent persistence)
+	// and the Relay redelivers on a schedule; the outbox table is always created
+	// (no migration needed when community is deployed later), no rows written
+	// while disabled. Redelivery safety is guaranteed by the community-side
+	// UNIQUE(user_id, actor_id, type, target_id) dedup.
 	notifyOutbox := model.NewNotifyOutboxModel(db)
 	if err := notifyOutbox.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create notify outbox tables: %v", err))
@@ -152,8 +165,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		int(c.Notify.OutboxMaxAttempts),
 		time.Hour*time.Duration(c.Notify.OutboxRetentionHours))
 
-	// GP-002 download 能力查询（COURIER_ADAPTER_URL 未配置 = nil no-op）。
-	// Token 复用 Internal.Token（共享 INTERNAL_TOKEN，与 payments 同款）。
+	// GP-002 download capability query (COURIER_ADAPTER_URL not configured = nil
+	// no-op). Token reuses Internal.Token (shared INTERNAL_TOKEN, same as payments).
 	courierDownload := courierdownload.NewClient(c.CourierAdapter.BaseURL, c.Internal.Token,
 		time.Millisecond*time.Duration(c.CourierAdapter.Timeout))
 
@@ -173,8 +186,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 }
 
-// ensureSQLiteDir 为 SQLite 文件 DSN 预创建父目录；内存库与无路径 DSN 原样返回。
-// 目录创建失败不在此处报错，交给后续 Ping 暴露真实原因。
+// ensureSQLiteDir pre-creates the parent directory for SQLite file DSNs;
+// in-memory and path-less DSNs are returned as-is. Directory creation failures
+// are not reported here; the subsequent Ping surfaces the real cause.
 func ensureSQLiteDir(dsn string) string {
 	path := strings.TrimPrefix(dsn, "file:")
 	if i := strings.Index(path, "?"); i >= 0 {

@@ -26,27 +26,27 @@ func NewUpdateGameTagsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Up
 	}
 }
 
-// UpdateGameTags 整体覆盖游戏标签（全量替换，幂等）。标签为展示信息，仅作筛选/徽标，
-// 不自动开通支付或下载能力（能力由 courier_game_mapping 配置表控制，见 M0 接入设计）。
+// UpdateGameTags replaces the game's tags wholesale (full replacement, idempotent). Tags are display info used only for filtering/badges;
+// they do not enable payment or download capabilities (capabilities are controlled by the courier_game_mapping config table, see the M0 integration design).
 func (l *UpdateGameTagsLogic) UpdateGameTags(req *types.UpdateGameTagsRequest) (*types.GameDetailResponse, error) {
 	if len(req.Tags) > 20 {
-		return nil, newAPIError(http.StatusBadRequest, "标签数量不能超过 20 个")
+		return nil, newAPIError(http.StatusBadRequest, "tag count must not exceed 20")
 	}
 	for _, tag := range req.Tags {
 		if len([]rune(tag)) > 32 {
-			return nil, newAPIError(http.StatusBadRequest, "单个标签不能超过 32 个字符")
+			return nil, newAPIError(http.StatusBadRequest, "a single tag must not exceed 32 characters")
 		}
 	}
 
 	game, err := l.svcCtx.GameRepository.SetTags(req.Id, req.Tags)
 	if err != nil {
 		if errors.Is(err, model.ErrGameNotFound) {
-			return nil, newAPIError(http.StatusNotFound, "游戏不存在")
+			return nil, newAPIError(http.StatusNotFound, "game not found")
 		}
 		l.Errorf("update game tags failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "更新失败")
+		return nil, newAPIError(http.StatusInternalServerError, "update failed")
 	}
-	// GP-004：标签维护为运营动作，写审计（失败仅记日志，不阻断返回）。
+	// GP-004: tag maintenance is an ops action, write an audit (failure only logged, does not block the return).
 	l.audit("game_tag_update", "game", req.Id, "", toJSON(toTypesGame(game)))
 
 	return &types.GameDetailResponse{
@@ -54,8 +54,8 @@ func (l *UpdateGameTagsLogic) UpdateGameTags(req *types.UpdateGameTagsRequest) (
 	}, nil
 }
 
-// audit 记录操作审计；失败仅记日志（写审计不得拖垮主操作）。
-// AdminRepository 为 nil（单元测试未装配）时跳过。
+// audit writes the operation audit; failure only logged (writing the audit must not drag down the main operation).
+// Skipped when AdminRepository is nil (not wired in unit tests).
 func (l *UpdateGameTagsLogic) audit(action, resourceType, resourceID, before, after string) {
 	if l.svcCtx.AdminRepository == nil {
 		return

@@ -33,8 +33,9 @@ func main() {
 	}
 }
 
-// run 装配并启动服务；配置加载失败以错误返回（替代原先的 MustLoad panic），
-// 使 main 能以非零退出码结束。服务器启动后阻塞直至进程退出。
+// run wires up and starts the service; a config load failure is returned as an
+// error (instead of the former MustLoad panic) so main can exit with a
+// non-zero exit code. After the server starts, it blocks until the process exits.
 func run() error {
 	flag.Parse()
 
@@ -43,7 +44,7 @@ func run() error {
 		return fmt.Errorf("load config %s: %w", *configFile, err)
 	}
 
-	// logic 层 apiError 的状态码（404/500）渲染为真实 HTTP 状态
+	// Render the status codes (404/500) of apiError from the logic layer as real HTTP statuses
 	httpx.SetErrorHandlerCtx(logic.ErrorHandler)
 
 	server := rest.MustNewServer(c.RestConf)
@@ -52,28 +53,31 @@ func run() error {
 	ctx := svc.NewServiceContext(c)
 	handler.RegisterHandlers(server, ctx)
 
-	// GP-306 排期到点自动开服：周期扫描（账号信号面，与 payments 发货恢复
-	// 同款），ctx 取消即退出。
+	// GP-306 scheduled auto-open: periodic scan (process signal context, same as
+	// the payments fulfillment recovery), exits on ctx cancellation.
 	scanCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go openscan.NewRunner(ctx, time.Second*time.Duration(c.OpenScan.IntervalSeconds)).Run(scanCtx)
 
-	// GP-402 经营分析 outbox 重投：data-panel 短时不可达时补偿投递（本地
-	// 持久化，重启续扫），ctx 取进程信号面；DATA_PANEL_URL 未配置时
-	// NewRelay 返回 nil，不启动。
+	// GP-402 analytics outbox redelivery: compensating delivery while data-panel is
+	// briefly unreachable (persisted locally, the scan resumes after restart),
+	// ctx uses the process signal context; NewRelay returns nil and it stays
+	// off when DATA_PANEL_URL is not configured.
 	if ctx.AnalyticsRelay != nil {
 		go ctx.AnalyticsRelay.Run(scanCtx)
 	}
 
-	// GP-306/401 业务通知 outbox 重投：community 短时不可达时补偿投递（本地
-	// 持久化，重启续扫），ctx 取进程信号面；COMMUNITY_URL 未配置时
-	// NewRelay 返回 nil，不启动。
+	// GP-306/401 business notification outbox redelivery: compensating delivery
+	// while community is briefly unreachable (persisted locally, the scan
+	// resumes after restart), ctx uses the process signal context; NewRelay
+	// returns nil and it stays off when COMMUNITY_URL is not configured.
 	if ctx.NotifyRelay != nil {
 		go ctx.NotifyRelay.Run(scanCtx)
 	}
 
-	// GP-403 渠道点击归档：周期清理过期/超量 promo_clicks（纯本地 DB，无外部
-	// 依赖，恒启动；retention/maxRows 取 0 时 PruneOnce 为 no-op）。
+	// GP-403 channel click archiving: periodically purge expired/over-capacity
+	// promo_clicks (purely local DB, no external dependency, always started;
+	// PruneOnce is a no-op when retention/maxRows are 0).
 	pruner := promoprune.NewPruner(ctx,
 		time.Hour*24*time.Duration(c.Promo.PruneRetentionDays),
 		c.Promo.PruneMaxRows,

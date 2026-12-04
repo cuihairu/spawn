@@ -1,7 +1,8 @@
-// Package analytics 向 data-panel /internal/events 投递平台事实事件
-// （GP-402/F24：download 包体下载）。与 notify.Publisher 同款契约：
-// fire-and-forget，投递失败仅记日志，绝不影响主操作；BaseURL 未配置 =
-// no-op（数据面板未部署的环境零开销、零行为差异）。
+// Package analytics delivers platform fact events to data-panel /internal/events
+// (GP-402/F24: download package download). Same contract as notify.Publisher:
+// fire-and-forget, delivery failures are only logged and never affect the main
+// operation; an unconfigured BaseURL = no-op (zero overhead and zero behavior
+// difference in environments where the data panel is not deployed).
 package analytics
 
 import (
@@ -16,10 +17,10 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// EventDownload 包体下载事实（漏斗阶段：注册→活跃→下载→付费）。
+// EventDownload package download fact (funnel stages: register → active → download → pay).
 const EventDownload = "download"
 
-// Event 单条事实事件（data-panel IngestAnalyticsReq.events 元素同构）。
+// Event is a single fact event (isomorphic to an element of data-panel IngestAnalyticsReq.events).
 type Event struct {
 	EventId     string `json:"event_id"`
 	EventType   string `json:"event_type"`
@@ -28,15 +29,15 @@ type Event struct {
 	ActivityId  int64  `json:"activity_id,optional"`
 	OrderId     string `json:"order_id,optional"`
 	AmountCents int64  `json:"amount_cents,optional"`
-	// Channel GP-403 渠道标识（单层，如 my-app.com 的渠道 code）。
+	// Channel GP-403 channel identifier (single level, e.g. the channel code of my-app.com).
 	Channel    string `json:"channel,optional"`
 	OccurredAt string `json:"occurred_at,optional"`
 }
 
-// Client 事实事件投递口（不向调用方返回错误）。
+// Client is the fact event delivery interface (does not return errors to callers).
 type Client interface {
 	Emit(e Event)
-	// Enabled 供触发路径跳过昂贵的事实拼装。
+	// Enabled lets trigger paths skip expensive fact assembly.
 	Enabled() bool
 }
 
@@ -44,13 +45,15 @@ type client struct {
 	url    string
 	token  string
 	client *http.Client
-	// outbox 非空 = 投递失败先落 outbox 待 Relay 重投（本地补偿）
+	// outbox non-nil = failed deliveries land in the outbox first, awaiting Relay redelivery (local compensation)
 	outbox *model.AnalyticsOutboxModel
 }
 
-// NewClient 构建投递客户端；baseURL 空返回 no-op（数据面板未部署时零开销）。
-// outbox 非空时启用本地补偿：先落队列再同步首投，失败留 pending 由 Relay
-// 重投（节奏与退避在 Relay 侧，队列首行立即可扫）。
+// NewClient builds the delivery client; an empty baseURL returns a no-op (zero
+// overhead when the data panel is not deployed). A non-nil outbox enables local
+// compensation: the event is enqueued first, then a synchronous first delivery
+// is attempted; on failure it stays pending for Relay redelivery (cadence and
+// backoff live on the Relay side; the queue head is immediately scannable).
 func NewClient(baseURL, token string, timeoutMs int64, outbox *model.AnalyticsOutboxModel) Client {
 	if baseURL == "" {
 		return noop{}
@@ -63,9 +66,12 @@ func NewClient(baseURL, token string, timeoutMs int64, outbox *model.AnalyticsOu
 	}
 }
 
-// Emit 同步投递（超时 3s 级）：先落 outbox（幂等，写失败仅记日志仍尝试直投），
-// 再同步首投；成功标记 delivered（Relay 不再重投），失败留 pending 待 Relay
-// 重投。同步是为了触发路径可验收（测试断言 data-panel 侧收到事实）。
+// Emit delivers synchronously (timeout on the order of 3s): the event first
+// lands in the outbox (idempotent; a write failure is only logged and a direct
+// delivery is still attempted), then the synchronous first delivery happens;
+// success marks it delivered (Relay no longer redelivers), failure leaves it
+// pending for Relay redelivery. The synchronous step exists so the trigger
+// path is verifiable (tests assert the fact was received on the data-panel side).
 func (c *client) Emit(e Event) {
 	body, err := json.Marshal(struct {
 		Events []Event `json:"events"`
@@ -90,7 +96,7 @@ func (c *client) Emit(e Event) {
 	}
 }
 
-// post 低层投递（2xx 视为受理；data-panel 摄入端按 event_id 幂等）。
+// post is the low-level delivery (2xx counts as accepted; the data-panel ingest side is idempotent by event_id).
 func (c *client) post(body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {

@@ -18,7 +18,7 @@ func CreateGameHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			return
 		}
 
-		// GP-004：注入客户端 IP 供审计记录（动作 game_create）。
+		// GP-004: inject the client IP for audit records (action game_create).
 		l := logic.NewCreateGameLogic(withClientIP(r), svcCtx)
 		resp, err := l.CreateGame(&req)
 		if err != nil {

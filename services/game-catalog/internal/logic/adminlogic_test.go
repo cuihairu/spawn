@@ -398,7 +398,7 @@ func TestAdminLogic_DecideReviewErrors(t *testing.T) {
 		svcCtx, reviewID, _ := newAdminLogicCtx(t)
 		svcCtx.AdminRepository = &failingOpsStore{
 			AdminStore:      svcCtx.AdminRepository,
-			decideReviewErr: errors.New("该提审已审结"),
+			decideReviewErr: errors.New("submission already decided"),
 		}
 		l := NewAdminLogic(adminCtx(1, "admin"), svcCtx)
 		_, err := l.DecideReview(&types.DecideReviewRequest{Id: reviewID, Decision: model.ReviewApprove})
@@ -467,7 +467,7 @@ func TestAdminLogic_PublishVersionErrors(t *testing.T) {
 		svcCtx, _, versionID := newAdminLogicCtx(t)
 		svcCtx.AdminRepository = &failingOpsStore{
 			AdminStore:        svcCtx.AdminRepository,
-			publishVersionErr: errors.New("仅已过审版本可发布"),
+			publishVersionErr: errors.New("only approved versions can be published"),
 		}
 		l := NewAdminLogic(adminCtx(1, "admin"), svcCtx)
 		_, err := l.PublishVersion("g-rpg-1", versionID)
@@ -477,7 +477,7 @@ func TestAdminLogic_PublishVersionErrors(t *testing.T) {
 		svcCtx, _, versionID := newAdminLogicCtx(t)
 		svcCtx.AdminRepository = &failingOpsStore{
 			AdminStore:        svcCtx.AdminRepository,
-			publishVersionErr: errors.New("不能发布低于当前已发布版本的渠道包"),
+			publishVersionErr: errors.New("cannot publish a package version lower than the currently published version"),
 		}
 		l := NewAdminLogic(adminCtx(1, "admin"), svcCtx)
 		_, err := l.PublishVersion("g-rpg-1", versionID)
@@ -518,7 +518,7 @@ func TestAdminLogic_RevokeVersionErrors(t *testing.T) {
 		svcCtx, _, versionID := newAdminLogicCtx(t)
 		svcCtx.AdminRepository = &failingOpsStore{
 			AdminStore:       svcCtx.AdminRepository,
-			revokeVersionErr: errors.New("仅已发布版本可撤回"),
+			revokeVersionErr: errors.New("only published versions can be revoked"),
 		}
 		l := NewAdminLogic(adminCtx(1, "admin"), svcCtx)
 		_, err := l.RevokeVersion("g-rpg-1", versionID)

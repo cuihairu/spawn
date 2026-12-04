@@ -136,8 +136,8 @@ func TestRoutes_UploadPackageGaps(t *testing.T) {
 		user2 := setupPartnerGrant(t, base, sign)
 		code, body := postMultipartText(t, base+"/partner/games/game-elden-ring/versions/ver-x/package",
 			user2, map[string]string{"note": "hello"})
-		if code != http.StatusBadRequest || !strings.Contains(body, "缺少文件字段") {
-			t.Fatalf("no file field = %d body=%s, want 400 缺少文件字段", code, body)
+		if code != http.StatusBadRequest || !strings.Contains(body, "missing file field") {
+			t.Fatalf("no file field = %d body=%s, want 400 missing file field", code, body)
 		}
 	})
 	t.Run("next part error 400", func(t *testing.T) {

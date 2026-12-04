@@ -202,7 +202,7 @@ func TestRoutes_PostGamesParseError(t *testing.T) {
 		t.Fatalf("empty POST: %v", err)
 	}
 	body2 := readAll(t, resp2)
-	if resp2.StatusCode != http.StatusBadRequest || !strings.Contains(body2, "标题和描述不能为空") {
+	if resp2.StatusCode != http.StatusBadRequest || !strings.Contains(body2, "title and description must not be empty") {
 		t.Fatalf("empty POST status = %d body=%s", resp2.StatusCode, body2)
 	}
 }

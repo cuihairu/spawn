@@ -163,7 +163,7 @@ func newUpstreamStubs(t *testing.T) *upstreamStubs {
 		case strings.HasPrefix(r.URL.Path, "/games/"):
 			if strings.HasSuffix(r.URL.Path, "/nope") {
 				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"code":404,"message":"游戏不存在"}`))
+				_, _ = w.Write([]byte(`{"code":404,"message":"game not found"}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"game":{"id":"g-1","title":"Alpha RPG"}}`))

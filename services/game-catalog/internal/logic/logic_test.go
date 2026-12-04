@@ -166,12 +166,12 @@ func TestCreateGameValidation(t *testing.T) {
 		req     types.CreateGameRequest
 		wantMsg string
 	}{
-		{"empty title", types.CreateGameRequest{Description: "d", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "标题和描述不能为空"},
-		{"blank title", types.CreateGameRequest{Title: "   ", Description: "d", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "标题和描述不能为空"},
-		{"empty description", types.CreateGameRequest{Title: "t", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "标题和描述不能为空"},
-		{"blank description", types.CreateGameRequest{Title: "t", Description: "  ", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "标题和描述不能为空"},
-		{"no genres", types.CreateGameRequest{Title: "t", Description: "d", Platforms: []string{"PC"}}, "至少需要一个游戏类型"},
-		{"no platforms", types.CreateGameRequest{Title: "t", Description: "d", Genres: []string{"RPG"}}, "至少需要一个平台信息"},
+		{"empty title", types.CreateGameRequest{Description: "d", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "title and description must not be empty"},
+		{"blank title", types.CreateGameRequest{Title: "   ", Description: "d", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "title and description must not be empty"},
+		{"empty description", types.CreateGameRequest{Title: "t", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "title and description must not be empty"},
+		{"blank description", types.CreateGameRequest{Title: "t", Description: "  ", Genres: []string{"RPG"}, Platforms: []string{"PC"}}, "title and description must not be empty"},
+		{"no genres", types.CreateGameRequest{Title: "t", Description: "d", Platforms: []string{"PC"}}, "at least one genre is required"},
+		{"no platforms", types.CreateGameRequest{Title: "t", Description: "d", Genres: []string{"RPG"}}, "at least one platform is required"},
 	}
 
 	for _, tc := range cases {
@@ -258,7 +258,7 @@ func TestGetGameDetail_NotFound(t *testing.T) {
 	if code != 404 {
 		t.Fatalf("code = %d, want 404", code)
 	}
-	if msg != "游戏不存在" {
+	if msg != "game not found" {
 		t.Fatalf("message = %q", msg)
 	}
 }

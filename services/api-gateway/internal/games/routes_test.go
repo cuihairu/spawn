@@ -26,7 +26,7 @@ func TestGameProxyRoutesPassthrough(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/games/nope" {
 			w.WriteHeader(http.StatusNotFound)
-			io.WriteString(w, `{"code":404,"message":"游戏不存在"}`)
+			io.WriteString(w, `{"code":404,"message":"game not found"}`)
 			return
 		}
 		io.WriteString(w, `{"proxied":true}`)

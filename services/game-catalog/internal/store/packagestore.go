@@ -1,7 +1,9 @@
-// Package store 包体存储（GP-105）：本地磁盘托管合作方上传的渠道包，
-// 按版本 id 组织，供受控下载端点只读分发。生产部署须挂持久卷并纳入备份
-// （接入设计 §4 持久化方案）；对象存储（OSS/S3）实现留作后续替换，
-// 调用方只依赖本文件暴露的窄接口。
+// Package store hosts the package files (GP-105) on local disk: channel packages
+// uploaded by partners are organized by version id and served read-only by the
+// controlled download endpoint. Production deployments must mount a persistent
+// volume and include it in backups (integration design §4 persistence plan);
+// object storage (OSS/S3) implementations are left as a later replacement, and
+// callers depend only on the narrow interface exposed by this file.
 package store
 
 import (
@@ -17,12 +19,15 @@ import (
 )
 
 const (
-	// MaxPackageBytes 单包上限：渠道包通常数百 MB，2 GiB 覆盖合理包体，
-	// 防止异常上传塞满磁盘（超限在流式落盘中途截断，不整体驻留内存）。
+	// MaxPackageBytes per-package cap: channel packages are usually hundreds of MB;
+	// 2 GiB covers reasonable packages and prevents abnormal uploads from filling
+	// the disk (over-limit uploads are truncated mid-stream, never fully buffered
+	// in memory).
 	MaxPackageBytes = int64(2) << 30
 
-	// PackageURLScheme 平台托管包体的 storage_url 协议头：
-	// package://<versionId><ext>，受控下载仅放行该协议的版本。
+	// PackageURLScheme is the storage_url scheme for platform-hosted packages:
+	// package://<versionId><ext>; controlled download only allows versions with
+	// this scheme.
 	PackageURLScheme = "package://"
 )
 
@@ -31,32 +36,36 @@ var (
 	ErrPackageNotFound = errors.New("package not found")
 )
 
-// LocalPackageStore 本地磁盘包体存储；并发安全（写走临时文件+原子重命名）。
+// LocalPackageStore is the local-disk package store; concurrency-safe (writes
+// go through a temp file + atomic rename).
 type LocalPackageStore struct {
 	dir      string
 	maxBytes int64
 }
 
-// NewLocalPackageStore 创建存储根目录（幂等）；目录不可写时快速失败。
+// NewLocalPackageStore creates the storage root directory (idempotent); fails
+// fast when the directory is not writable.
 func NewLocalPackageStore(dir string) (*LocalPackageStore, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, errors.New("包体存储目录未配置")
+		return nil, errors.New("package storage directory not configured")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("创建包体存储目录失败: %w", err)
+		return nil, fmt.Errorf("create package storage directory failed: %w", err)
 	}
 	return &LocalPackageStore{dir: dir, maxBytes: MaxPackageBytes}, nil
 }
 
-// Save 流式落盘包体并返回（大小, sha256hex, 净化后的扩展名）。
-// 文件名只取扩展名（字母数字、≤10 字符，缺省 .bin），落盘名为 <versionId><ext>；
-// 先写临时文件再原子重命名，半截包不会被下载端点读到；同版本旧扩展名的
-// 遗留文件顺手清理（换包后只保留最新一份）。
+// Save streams the package body to disk and returns (size, sha256hex, sanitized
+// extension). Only the extension is taken from the file name (alphanumeric,
+// <=10 chars, default .bin); the stored name is <versionId><ext>. The temp file
+// is written first and renamed atomically, so a half-written package is never
+// visible to the download endpoint; stale files from the same version's previous
+// extension are cleaned up along the way (only the latest copy is kept).
 func (s *LocalPackageStore) Save(versionID, fileName string, r io.Reader) (int64, string, string, error) {
 	ext := sanitizeExt(fileName)
 	tmp, err := os.CreateTemp(s.dir, ".upload-*")
 	if err != nil {
-		return 0, "", "", fmt.Errorf("创建临时文件失败: %w", err)
+		return 0, "", "", fmt.Errorf("create temp file failed: %w", err)
 	}
 	tmpName := tmp.Name()
 	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpName) }
@@ -72,14 +81,15 @@ func (s *LocalPackageStore) Save(versionID, fileName string, r io.Reader) (int64
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
-		return 0, "", "", fmt.Errorf("写入包体失败: %w", err)
+		return 0, "", "", fmt.Errorf("write package failed: %w", err)
 	}
 	final := filepath.Join(s.dir, versionID+ext)
 	if err := os.Rename(tmpName, final); err != nil {
 		_ = os.Remove(tmpName)
-		return 0, "", "", fmt.Errorf("落盘包体失败: %w", err)
+		return 0, "", "", fmt.Errorf("persist package failed: %w", err)
 	}
-	// 清理同版本其他扩展名的旧包（best effort，失败不影响本次结果）
+	// Clean up stale packages of the same version with other extensions (best
+	// effort; a failure does not affect this result)
 	if stale, _ := filepath.Glob(filepath.Join(s.dir, versionID+".*")); len(stale) > 0 {
 		for _, p := range stale {
 			if p != final {
@@ -90,8 +100,9 @@ func (s *LocalPackageStore) Save(versionID, fileName string, r io.Reader) (int64
 	return n, hex.EncodeToString(hasher.Sum(nil)), ext, nil
 }
 
-// Open 打开版本对应的托管包体（只读）并返回大小。
-// versionId 来自库内记录（ver-uuid 格式），仍防御性拒绝路径分隔符。
+// Open opens the hosted package for the version (read-only) and returns its size.
+// versionId comes from a database record (ver-uuid format); path separators are
+// still rejected defensively.
 func (s *LocalPackageStore) Open(versionID string) (*os.File, int64, error) {
 	if versionID == "" || strings.ContainsAny(versionID, "/\\") ||
 		strings.ContainsAny(versionID, "*?[]") {
@@ -106,18 +117,19 @@ func (s *LocalPackageStore) Open(versionID string) (*os.File, int64, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, 0, ErrPackageNotFound
 		}
-		return nil, 0, fmt.Errorf("打开包体失败: %w", err)
+		return nil, 0, fmt.Errorf("open package failed: %w", err)
 	}
 	st, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, 0, fmt.Errorf("读取包体大小失败: %w", err)
+		return nil, 0, fmt.Errorf("read package size failed: %w", err)
 	}
 	return f, st.Size(), nil
 }
 
-// sanitizeExt 取上传文件名的扩展名：小写、字母数字、1–10 字符（不含点），
-// 其余一律回退 .bin，避免奇怪后缀进 Content-Disposition/Content-Type。
+// sanitizeExt extracts the extension of the uploaded file name: lowercase,
+// alphanumeric, 1-10 chars (no dot); anything else falls back to .bin to keep
+// odd suffixes out of Content-Disposition/Content-Type.
 func sanitizeExt(name string) string {
 	ext := strings.ToLower(filepath.Ext(name))
 	body := strings.TrimPrefix(ext, ".")

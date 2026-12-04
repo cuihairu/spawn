@@ -1,10 +1,13 @@
-// Package openscan GP-306 开服排期到点自动开服。
+// Package openscan GP-306 scheduled auto-open of game servers when their schedule comes due.
 //
-// 合作方 PATCH 手动置 open 之外，排期（planned_open_at）到点的区服由本扫描
-// 自动置 open 并触发预约人群通知——排期不再只是展示字段。判定按**时刻**
-// 解析 RFC3339（planned_open_at 带时区偏移，字符串比较不可靠），置 open
-// 走条件 UPDATE（状态仍为 closed 且排期未被改动才生效），故与手动 PATCH
-// 并发时以先到者为准、不会双开或双发提醒（notified_at 幂等）。
+// Beyond a partner PATCH setting open manually, servers whose schedule
+// (planned_open_at) has come due are set open automatically by this scan, which
+// also triggers the audience reservation notification — the schedule is no longer
+// display-only. Due-ness is decided by parsing RFC3339 as an **instant** (planned_open_at
+// carries a timezone offset; string comparison is unreliable), and setting open uses a
+// conditional UPDATE (it only takes effect if the status is still closed and the schedule
+// is unchanged), so when racing a manual PATCH, first writer wins — no double open and
+// no duplicate reminder (notified_at idempotency).
 package openscan
 
 import (
@@ -18,13 +21,13 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Runner 到点扫描循环。
+// Runner is the due-time scan loop.
 type Runner struct {
 	svcCtx   *svc.ServiceContext
 	interval time.Duration
 }
 
-// NewRunner 构造扫描循环；interval <= 0 取 60 秒。
+// NewRunner constructs the scan loop; interval <= 0 takes 60 seconds.
 func NewRunner(svcCtx *svc.ServiceContext, interval time.Duration) *Runner {
 	if interval <= 0 {
 		interval = 60 * time.Second
@@ -32,8 +35,10 @@ func NewRunner(svcCtx *svc.ServiceContext, interval time.Duration) *Runner {
 	return &Runner{svcCtx: svcCtx, interval: interval}
 }
 
-// OpenOnce 扫一轮已排期未开服的区服，将到点者置 open 并触发预约提醒；
-// 返回本轮开服的区服数。单轮错误仅记日志（下一轮重试，不退出循环）。
+// OpenOnce scans one round of scheduled-but-not-yet-open servers, sets the due ones
+// open and triggers reservation reminders;
+// returns the number of servers opened this round. Per-round errors are only logged
+// (retried on the next round, the loop does not exit).
 func (r *Runner) OpenOnce(ctx context.Context) int {
 	l := logx.WithContext(ctx)
 	servers, err := r.svcCtx.AdminRepository.ListScheduledServers(200)
@@ -46,7 +51,7 @@ func (r *Runner) OpenOnce(ctx context.Context) int {
 	for _, s := range servers {
 		due, err := isDue(s.PlannedOpenAt, now)
 		if err != nil {
-			// 排期值非法（合作方写入畸形时间）：不自动开服，留待人工处理
+			// Invalid schedule value (partner wrote a malformed time): do not auto-open, leave for manual handling
 			l.Errorf("parse planned_open_at server=%d value=%q failed: %v", s.Id, s.PlannedOpenAt, err)
 			continue
 		}
@@ -59,7 +64,7 @@ func (r *Runner) OpenOnce(ctx context.Context) int {
 			continue
 		}
 		if !ok {
-			continue // 已被手动开服/改排期/下线：跳过
+			continue // already opened manually / rescheduled / offline: skip
 		}
 		refreshed, err := r.svcCtx.AdminRepository.GetGameServer(s.Id)
 		if err != nil {
@@ -67,7 +72,7 @@ func (r *Runner) OpenOnce(ctx context.Context) int {
 			continue
 		}
 		refreshed.Status = model.ServerStatusOpen
-		// 与手动 PATCH 同一提醒路径（notified_at 保证只发一次）
+		// Same reminder path as a manual PATCH (notified_at guarantees a single send)
 		logic.NotifyServerOpen(l, r.svcCtx, refreshed)
 		logic.AuditServerAutoOpen(l, r.svcCtx, s.Id)
 		opened++
@@ -78,7 +83,7 @@ func (r *Runner) OpenOnce(ctx context.Context) int {
 	return opened
 }
 
-// Run 周期扫描，ctx 取消即退出（进程信号面，与发货恢复同款）。
+// Run scans periodically, exiting on ctx cancellation (process signal context, same as the fulfillment recovery).
 func (r *Runner) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
@@ -92,7 +97,7 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// isDue 判定排期是否已到点（RFC3339 解析，跨时区偏移按时刻比较）。
+// isDue decides whether the schedule has come due (RFC3339 parse; timezone offsets compared as instants).
 func isDue(plannedOpenAt string, now time.Time) (bool, error) {
 	if plannedOpenAt == "" {
 		return false, nil

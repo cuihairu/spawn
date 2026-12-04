@@ -84,7 +84,7 @@ func toVersion(v *model.GameVersion) *types.GameVersion {
 		PackageName: v.PackageName, VersionCode: v.VersionCode, SignFingerprint: v.SignFingerprint,
 		SizeBytes: v.SizeBytes, Hash: v.Hash, StorageUrl: v.StorageUrl,
 		Status: v.Status, ReviewReason: v.ReviewReason, CreatedAt: v.CreatedAt,
-		// GP-105：包体托管在平台（package:// 协议）才可受控下载
+		// GP-105: controlled download is only possible when the package is hosted on the platform (package:// scheme)
 		Downloadable: strings.HasPrefix(v.StorageUrl, store.PackageURLScheme),
 	}
 }
@@ -111,7 +111,7 @@ func toTypesServer(s *model.GameServer) *types.GameServer {
 	}
 }
 
-// toTypesUserReview 玩家长评视图（GP-401 F04）。
+// toTypesUserReview player review view (GP-401 F04).
 func toTypesUserReview(r *model.UserReview) *types.UserReviewView {
 	if r == nil {
 		return &types.UserReviewView{}
@@ -124,7 +124,7 @@ func toTypesUserReview(r *model.UserReview) *types.UserReviewView {
 	}
 }
 
-// toTypesReviewReport 举报记录视图（GP-401 F04 管理面）。
+// toTypesReviewReport review report view (GP-401 F04 admin side).
 func toTypesReviewReport(r *model.ReviewReport) *types.ReviewReportView {
 	if r == nil {
 		return &types.ReviewReportView{}
@@ -136,7 +136,7 @@ func toTypesReviewReport(r *model.ReviewReport) *types.ReviewReportView {
 	}
 }
 
-// toTypesPromoChannel 渠道登记视图（GP-403 F22）：渠道为单层，无上级渠道字段。
+// toTypesPromoChannel channel registration view (GP-403 F22): channels are single-level, with no parent channel field.
 func toTypesPromoChannel(c *model.PromoChannel) *types.PromoChannelView {
 	if c == nil {
 		return &types.PromoChannelView{}
@@ -156,7 +156,7 @@ func toTypesPromoChannels(list []*model.PromoChannel) []types.PromoChannelView {
 	return out
 }
 
-// toTypesChannelStats 渠道包/渠道效果计数视图（GP-403 渠道包追踪）。
+// toTypesChannelStats channel package/channel effectiveness stats view (GP-403 channel package tracking).
 func toTypesChannelStats(code string, s *model.ChannelStats) types.PromoChannelStatsResponse {
 	resp := types.PromoChannelStatsResponse{Channel: code}
 	if s == nil {

@@ -28,15 +28,15 @@ func NewCreateGameLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Create
 
 func (l *CreateGameLogic) CreateGame(req *types.CreateGameRequest) (*types.GameDetailResponse, error) {
 	if strings.TrimSpace(req.Title) == "" || strings.TrimSpace(req.Description) == "" {
-		return nil, newAPIError(http.StatusBadRequest, "标题和描述不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "title and description must not be empty")
 	}
 
 	if len(req.Genres) == 0 {
-		return nil, newAPIError(http.StatusBadRequest, "至少需要一个游戏类型")
+		return nil, newAPIError(http.StatusBadRequest, "at least one genre is required")
 	}
 
 	if len(req.Platforms) == 0 {
-		return nil, newAPIError(http.StatusBadRequest, "至少需要一个平台信息")
+		return nil, newAPIError(http.StatusBadRequest, "at least one platform is required")
 	}
 
 	game := &model.Game{
@@ -63,9 +63,9 @@ func (l *CreateGameLogic) CreateGame(req *types.CreateGameRequest) (*types.GameD
 	entity, err := l.svcCtx.GameRepository.Create(game)
 	if err != nil {
 		l.Errorf("create game failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "创建失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to create")
 	}
-	// GP-004：创建为运营动作，写审计（失败仅记日志，不阻断返回）。
+	// GP-004: creation is an admin operation, so write an audit (failure is only logged and does not block the return).
 	l.audit("game_create", "game", entity.Id, "", toJSON(toTypesGame(entity)))
 
 	return &types.GameDetailResponse{
@@ -73,8 +73,8 @@ func (l *CreateGameLogic) CreateGame(req *types.CreateGameRequest) (*types.GameD
 	}, nil
 }
 
-// audit 记录操作审计；失败仅记日志（写审计不得拖垮主操作）。
-// AdminRepository 为 nil（单元测试未装配）时跳过。
+// audit records an operation audit; failures are only logged (audit writes must not drag down the main operation).
+// Skipped when AdminRepository is nil (not wired in unit tests).
 func (l *CreateGameLogic) audit(action, resourceType, resourceID, before, after string) {
 	if l.svcCtx.AdminRepository == nil {
 		return

@@ -12,7 +12,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// clientIP 取远端地址（剥端口），供审计记录。
+// clientIP returns the remote address (port stripped) for audit records.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -21,12 +21,12 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// withClientIP 把客户端 IP 注入上下文（审计用）。
+// withClientIP injects the client IP into the context (for audit).
 func withClientIP(r *http.Request) context.Context {
 	return context.WithValue(r.Context(), "client_ip", clientIP(r))
 }
 
-// ---- 角色 ----
+// ---- Roles ----
 
 func GrantRoleHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +44,7 @@ func GrantRoleHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 合作方 ----
+// ---- Partners ----
 
 func CreatePartnerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -89,12 +89,13 @@ func SetPartnerStatusHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 归属 ----
+// ---- Ownership ----
 
-// InternalGameOwnershipHandler GET /internal/games/:id/ownership（GP-202 F15
-// 商户归属核验）：payments 商品配置创建前经本端点核验 partner_id 与权威归属
-// 一致。X-Internal-Token 校验先于 body 解析；令牌未配置恒 403（fail-closed），
-// S2S 专用不进网关。
+// InternalGameOwnershipHandler GET /internal/games/:id/ownership (GP-202 F15
+// merchant ownership check): before creating a payment product config, payments
+// calls this endpoint to verify partner_id matches the authoritative ownership.
+// X-Internal-Token is validated before body parsing; an unconfigured token always
+// returns 403 (fail-closed). S2S only, not exposed through the gateway.
 func InternalGameOwnershipHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if svcCtx.Config.Internal.Token == "" || r.Header.Get("X-Internal-Token") != svcCtx.Config.Internal.Token {
@@ -132,7 +133,7 @@ func AssignOwnershipHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 审核 ----
+// ---- Submission review ----
 
 func ListReviewsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +167,7 @@ func DecideReviewHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 上下架 ----
+// ---- Publish / Unpublish ----
 
 func PublishGameHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +201,7 @@ func UnpublishGameHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 版本 / 审计 ----
+// ---- Versions / Audit ----
 
 func AdminListVersionsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

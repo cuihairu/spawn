@@ -10,9 +10,10 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// GP-201 区服目录/充值目标：合作方维护 + 玩家公开读。
+// GP-201 region server catalog / purchase target: maintained by the partner +
+// publicly readable by players.
 
-// PartnerCreateServerHandler 合作方为自有游戏新建区服。
+// PartnerCreateServerHandler creates a new region server for a partner's own game.
 func PartnerCreateServerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.CreateServerRequest
@@ -29,7 +30,7 @@ func PartnerCreateServerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerUpdateServerHandler 合作方更新区服（改名/迁移/状态变更）。
+// PartnerUpdateServerHandler updates a region server (rename/migration/status change).
 func PartnerUpdateServerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.UpdateServerRequest
@@ -46,7 +47,7 @@ func PartnerUpdateServerHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerListServersHandler 合作方视角区服列表（全部状态可见）。
+// PartnerListServersHandler partner-view region server list (all statuses visible).
 func PartnerListServersHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.IdPathRequest
@@ -63,7 +64,8 @@ func PartnerListServersHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PublicListServersHandler 玩家公开区服列表（已上架游戏，隐藏 closed）。
+// PublicListServersHandler player-facing public region server list
+// (published games, closed servers hidden).
 func PublicListServersHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.GetGameDetailRequest

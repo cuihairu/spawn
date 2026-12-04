@@ -12,9 +12,10 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// DownloadVersionHandler GP-105 受控下载：流式返回平台托管的已发布包体。
-// http.ServeContent 处理 Range（断点续传/If-Range）；X-Package-Sha256 供
-// 客户端校验完整性（F08）。仅登录用户可下载，鉴权在路由中间件。
+// DownloadVersionHandler GP-105 controlled download: streams back a published
+// platform-hosted package. http.ServeContent handles Range (resume/If-Range);
+// X-Package-Sha256 lets the client verify integrity (F08). Only logged-in users
+// can download; auth is enforced by the route middleware.
 func DownloadVersionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.VersionPathRequest
@@ -38,14 +39,16 @@ func DownloadVersionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		default:
 			w.Header().Set("Content-Type", "application/octet-stream")
 		}
-		// ETag 用内容哈希：换包后 If-Range 自动失效，续传不会拼到旧包片段
+		// ETag uses the content hash: after a package swap If-Range invalidates
+		// automatically, so a resumed transfer never stitches onto a stale package.
 		w.Header().Set("ETag", "\""+strings.TrimPrefix(res.Version.Hash, "sha256:")+"\"")
 		http.ServeContent(w, r, filepath.Base(res.Version.Id+res.Ext), res.ModTime, res.File)
 	}
 }
 
-// attachmentName 下载文件名：包名-版本-版本id<ext>；包名缺省回退游戏 id，
-// 顺手替换引号/斜杠等字符，避免 Content-Disposition 注入。
+// attachmentName builds the download file name: package-version-versionId<ext>;
+// an empty package name falls back to the game id. Quotes, slashes and similar
+// characters are replaced to avoid Content-Disposition injection.
 func attachmentName(packageName, version, versionId, ext string) string {
 	base := strings.TrimSpace(packageName)
 	if base == "" {

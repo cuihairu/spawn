@@ -1,8 +1,10 @@
 package handler
 
-// GP-401 游戏评价（F04）与收藏（F05）handler：评分/长评/举报/开发者回复 +
-// 收藏幂等切换与我的收藏。公开读（长评列表）不挂认证；玩家写走平台 JWT；
-// 开发者回复挂 partner 角色；举报处置挂管理角色（routes.go 装配）。
+// GP-401 game review (F04) and favorite (F05) handlers: rating/long review/
+// report/developer reply + idempotent favorite toggling and my favorites.
+// Public reads (long review list) carry no auth; player writes use platform
+// JWT; developer replies require the partner role; report handling requires an
+// admin role (wired up in routes.go).
 
 import (
 	"net/http"

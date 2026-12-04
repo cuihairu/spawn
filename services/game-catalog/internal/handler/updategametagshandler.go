@@ -18,7 +18,7 @@ func UpdateGameTagsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			return
 		}
 
-		// GP-004：注入客户端 IP 供审计记录（动作 game_tag_update）。
+		// GP-004: inject the client IP for audit records (action game_tag_update).
 		l := logic.NewUpdateGameTagsLogic(withClientIP(r), svcCtx)
 		resp, err := l.UpdateGameTags(&req)
 		if err != nil {

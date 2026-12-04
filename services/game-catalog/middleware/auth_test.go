@@ -90,7 +90,7 @@ func TestAuthMiddleware_MissingHeader(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if got := rr.Body.String(); got != `{"code":401,"message":"缺少认证令牌"}` {
+	if got := rr.Body.String(); got != `{"code":401,"message":"missing auth token"}` {
 		t.Fatalf("body = %q", got)
 	}
 	if reached {
@@ -104,7 +104,7 @@ func TestAuthMiddleware_InvalidPrefix(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if got := rr.Body.String(); got != `{"code":401,"message":"无效的令牌格式"}` {
+	if got := rr.Body.String(); got != `{"code":401,"message":"invalid token format"}` {
 		t.Fatalf("body = %q", got)
 	}
 	if reached {
@@ -118,7 +118,7 @@ func TestAuthMiddleware_EmptyToken(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if got := rr.Body.String(); got != `{"code":401,"message":"令牌不能为空"}` {
+	if got := rr.Body.String(); got != `{"code":401,"message":"token must not be empty"}` {
 		t.Fatalf("body = %q", got)
 	}
 	if reached {
@@ -133,7 +133,7 @@ func TestAuthMiddleware_InvalidToken(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if got := rr.Body.String(); got != `{"code":401,"message":"无效的令牌"}` {
+	if got := rr.Body.String(); got != `{"code":401,"message":"invalid token"}` {
 		t.Fatalf("body = %q", got)
 	}
 	if reached {
@@ -150,7 +150,7 @@ func TestAuthMiddleware_ExpiredToken(t *testing.T) {
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rr.Code)
 	}
-	if got := rr.Body.String(); got != `{"code":401,"message":"无效的令牌"}` {
+	if got := rr.Body.String(); got != `{"code":401,"message":"invalid token"}` {
 		t.Fatalf("body = %q", got)
 	}
 	if reached {

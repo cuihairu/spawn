@@ -1,8 +1,8 @@
 package logic
 
-// GP-306 开服计划与预约（F21）：玩家对未开服区服预约（幂等），开服时经
-// community 收到站内通知 + realtime-hub 远程推送（提醒只发一次）；游戏维度
-// 去重预约人群同时作为版本/活动通知受众（S2S 供 promotions 拉取）。
+// GP-306 server-open planning and reservations (F21): players reserve not-yet-open game servers (idempotent);
+// on open, community delivers an in-app notification + realtime-hub remote push (reminder sent once); the game-level
+// deduplicated reservation audience doubles as the version/activity notification audience (S2S for promotions to pull).
 
 import (
 	"context"
@@ -30,30 +30,30 @@ func NewReservationLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Reser
 	}
 }
 
-// Reserve 预约开服（幂等：重复预约返回既有，created=false）。
-// 区服须属于该游戏且未开服（已开服无需预约 409）。
+// Reserve reserves a server opening (idempotent: a repeat reservation returns the existing row, created=false).
+// The server must belong to the game and not be open yet (already open → 409, no reservation needed).
 func (l *ReservationLogic) Reserve(req *types.ServerPathRequest) (*types.ReserveServerResponse, error) {
 	userID, _ := l.ctx.Value("user_id").(int64)
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	s, err := l.svcCtx.AdminRepository.GetGameServer(req.ServerId)
 	if errors.Is(err, model.ErrServerNotFound) || (err == nil && s.GameId != req.Id) {
-		return nil, newAPIError(http.StatusNotFound, "区服不存在")
+		return nil, newAPIError(http.StatusNotFound, "server not found")
 	}
 	if err != nil {
 		l.Errorf("get server %d failed: %v", req.ServerId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询区服失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query servers")
 	}
 	if s.Status == model.ServerStatusOpen {
-		return nil, newAPIError(http.StatusConflict, "区服已开服，无需预约")
+		return nil, newAPIError(http.StatusConflict, "server is already open, no reservation needed")
 	}
 	_, created, err := l.svcCtx.AdminRepository.ReserveServer(&model.ServerReservation{
 		GameId: req.Id, ServerId: req.ServerId, UserId: userID,
 	})
 	if err != nil {
 		l.Errorf("reserve server %d for user %d failed: %v", req.ServerId, userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "预约失败")
+		return nil, newAPIError(http.StatusInternalServerError, "reservation failed")
 	}
 	return &types.ReserveServerResponse{
 		ServerId: req.ServerId, GameId: req.Id, Status: s.Status,
@@ -61,43 +61,43 @@ func (l *ReservationLogic) Reserve(req *types.ServerPathRequest) (*types.Reserve
 	}, nil
 }
 
-// Cancel 取消预约（幂等：未预约也返回成功）。
+// Cancel cancels a reservation (idempotent: succeeds even without a reservation).
 func (l *ReservationLogic) Cancel(req *types.ServerPathRequest) error {
 	userID, _ := l.ctx.Value("user_id").(int64)
 	if userID <= 0 {
-		return newAPIError(http.StatusUnauthorized, "未登录")
+		return newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	s, err := l.svcCtx.AdminRepository.GetGameServer(req.ServerId)
 	if errors.Is(err, model.ErrServerNotFound) || (err == nil && s.GameId != req.Id) {
-		return newAPIError(http.StatusNotFound, "区服不存在")
+		return newAPIError(http.StatusNotFound, "server not found")
 	}
 	if err != nil {
 		l.Errorf("get server %d failed: %v", req.ServerId, err)
-		return newAPIError(http.StatusInternalServerError, "查询区服失败")
+		return newAPIError(http.StatusInternalServerError, "failed to query servers")
 	}
 	if err := l.svcCtx.AdminRepository.CancelReservation(req.ServerId, userID); err != nil {
 		l.Errorf("cancel reservation server %d user %d failed: %v", req.ServerId, userID, err)
-		return newAPIError(http.StatusInternalServerError, "取消预约失败")
+		return newAPIError(http.StatusInternalServerError, "cancel reservation failed")
 	}
 	return nil
 }
 
-// MyReservations 我的开服预约（含区服现状：名称/状态/开服排期/是否已提醒）。
+// MyReservations the caller's server-open reservations (with the server's current state: name/status/open schedule/whether already notified).
 func (l *ReservationLogic) MyReservations() (*types.MyReservationsResponse, error) {
 	userID, _ := l.ctx.Value("user_id").(int64)
 	if userID <= 0 {
-		return nil, newAPIError(http.StatusUnauthorized, "未登录")
+		return nil, newAPIError(http.StatusUnauthorized, "not logged in")
 	}
 	rows, err := l.svcCtx.AdminRepository.ListMyReservations(userID, 100)
 	if err != nil {
 		l.Errorf("list reservations for user %d failed: %v", userID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询预约失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query reservations failed")
 	}
 	items := make([]types.MyReservationView, 0, len(rows))
 	for _, r := range rows {
 		s, err := l.svcCtx.AdminRepository.GetGameServer(r.ServerId)
 		if err != nil {
-			continue // 区服已删除：跳过（预约行保留供审计）
+			continue // server deleted: skip (reservation row kept for audit)
 		}
 		items = append(items, types.MyReservationView{
 			GameId: r.GameId, ServerId: r.ServerId, ServerName: s.Name,
@@ -108,12 +108,12 @@ func (l *ReservationLogic) MyReservations() (*types.MyReservationsResponse, erro
 	return &types.MyReservationsResponse{Items: items}, nil
 }
 
-// ListReservationUsers S2S：游戏维度去重预约人群（版本/活动通知受众）。
+// ListReservationUsers S2S: game-level deduplicated reservation audience (version/activity notification audience).
 func (l *ReservationLogic) ListReservationUsers(gameID string) (*types.InternalReservationUsersResponse, error) {
 	users, err := l.svcCtx.AdminRepository.ListReservationUsersByGame(gameID, 10000)
 	if err != nil {
 		l.Errorf("list reservation users for game %s failed: %v", gameID, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询预约人群失败")
+		return nil, newAPIError(http.StatusInternalServerError, "query reservation audience failed")
 	}
 	return &types.InternalReservationUsersResponse{GameId: gameID, UserIds: users}, nil
 }
