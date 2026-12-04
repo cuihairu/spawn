@@ -1,12 +1,16 @@
 package logic
 
-// GP-404 合作方自助账单确认与结算差异处理（F12/F23）：
-// 合作方（partner 角色 + game-catalog 绑定的 partner_id）只能看到/操作
-// 本人名下（vendor_statements.partner_id 相等）的对账单——行级隔离，
-// 不是本人单据一律 404（避免跨合作方枚举）。
+// GP-404 partner self-service statement confirmation and settlement difference
+// handling (F12/F23):
+// a partner (partner role + the partner_id bound in game-catalog) can only
+// see/operate on statements under their own name
+// (vendor_statements.partner_id equality) — row-level isolation; documents not
+// belonging to the caller always return 404 (preventing cross-partner
+// enumeration).
 //
-// 权限隔离随功能验收：角色权威在 game-catalog /me（requirePartnerRole），
-// 本服务不复制角色数据；导出走同一 partner 作用域。
+// Permission isolation is accepted with the feature: the role authority lives
+// in game-catalog /me (requirePartnerRole); this service does not copy role
+// data. Export uses the same partner scope.
 
 import (
 	"context"
@@ -23,7 +27,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// PartnerStatementLogic 合作方自助账单面。
+// PartnerStatementLogic partner self-service statement surface.
 type PartnerStatementLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -38,7 +42,8 @@ func NewPartnerStatementLogic(ctx context.Context, svcCtx *svc.ServiceContext) *
 	}
 }
 
-// List 本人名下对账单列表（vendor/status 可筛；不含别的合作方单据）。
+// List statements under the caller's own name (filterable by vendor/status;
+// excludes other partners' documents).
 func (l *PartnerStatementLogic) List(req *types.PartnerStatementListRequest, authHeader string) (*types.StatementListResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	partnerID, err := requirePartnerRole(l.ctx, l.svcCtx, authHeader)
@@ -48,7 +53,7 @@ func (l *PartnerStatementLogic) List(req *types.PartnerStatementListRequest, aut
 	rows, err := l.svcCtx.StatementDB.ListStatements(strings.TrimSpace(req.Vendor), partnerID, strings.TrimSpace(req.Status), 50, 0)
 	if err != nil {
 		l.Errorf("partner list statements failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询对账单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query statements")
 	}
 	detail, _ := json.Marshal(map[string]any{"partner_id": partnerID, "vendor": req.Vendor, "status": req.Status})
 	_ = l.svcCtx.ProjectionDB.LogAudit(&model.OrderAuditLog{
@@ -61,7 +66,7 @@ func (l *PartnerStatementLogic) List(req *types.PartnerStatementListRequest, aut
 	return &types.StatementListResponse{Items: items}, nil
 }
 
-// Get 本人名下对账单详情（跨合作方 id 一律 404）。
+// Get statement detail under the caller's own name (ids belonging to other partners always return 404).
 func (l *PartnerStatementLogic) Get(req *types.StatementPathRequest, authHeader string) (*types.StatementResponse, error) {
 	partnerID, err := requirePartnerRole(l.ctx, l.svcCtx, authHeader)
 	if err != nil {
@@ -69,16 +74,16 @@ func (l *PartnerStatementLogic) Get(req *types.StatementPathRequest, authHeader 
 	}
 	st, err := l.svcCtx.StatementDB.GetForPartner(req.Id, partnerID)
 	if errors.Is(err, model.ErrStatementNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "对账单不存在")
+		return nil, newAPIError(http.StatusNotFound, "statement not found")
 	}
 	if err != nil {
 		l.Errorf("partner get statement %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询对账单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query statement")
 	}
 	return &types.StatementResponse{Statement: toStatementView(st)}, nil
 }
 
-// Export 导出本人名下对账单 CSV（明细 + 汇总），作用域同 Get。
+// Export exports the caller's own statement as CSV (line items + summary), same scope as Get.
 func (l *PartnerStatementLogic) Export(req *types.StatementPathRequest, authHeader string) (string, []byte, error) {
 	userID, ip := actorFrom(l.ctx)
 	partnerID, err := requirePartnerRole(l.ctx, l.svcCtx, authHeader)
@@ -87,16 +92,16 @@ func (l *PartnerStatementLogic) Export(req *types.StatementPathRequest, authHead
 	}
 	st, err := l.svcCtx.StatementDB.GetForPartner(req.Id, partnerID)
 	if errors.Is(err, model.ErrStatementNotFound) {
-		return "", nil, newAPIError(http.StatusNotFound, "对账单不存在")
+		return "", nil, newAPIError(http.StatusNotFound, "statement not found")
 	}
 	if err != nil {
 		l.Errorf("partner get statement %d failed: %v", req.Id, err)
-		return "", nil, newAPIError(http.StatusInternalServerError, "查询对账单失败")
+		return "", nil, newAPIError(http.StatusInternalServerError, "failed to query statement")
 	}
 	items, err := l.svcCtx.StatementDB.StatementLineItems(st.PartnerId, st.PeriodStart, st.PeriodEnd)
 	if err != nil {
 		l.Errorf("partner line items %d failed: %v", req.Id, err)
-		return "", nil, newAPIError(http.StatusInternalServerError, "读取明细失败")
+		return "", nil, newAPIError(http.StatusInternalServerError, "failed to read line items")
 	}
 	var b strings.Builder
 	b.WriteString("order_id,game_id,account_id,sku_id,status,amount_cents,paid_at\n")
@@ -113,8 +118,10 @@ func (l *PartnerStatementLogic) Export(req *types.StatementPathRequest, authHead
 	return filename, []byte(b.String()), nil
 }
 
-// Confirm 合作方账单确认（F23：先确认不自动打款）。仅草稿可确认；
-// 已异议（disputed）的单据须由运营复核后确认，合作方不可自证异议成立。
+// Confirm partner statement confirmation (F23: confirm first, payout is never
+// automatic). Only drafts can be confirmed; disputed documents must be
+// reviewed by operations before confirmation — a partner cannot self-certify
+// a dispute as valid.
 func (l *PartnerStatementLogic) Confirm(req *types.StatementPathRequest, authHeader string) (*types.StatementResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	partnerID, err := requirePartnerRole(l.ctx, l.svcCtx, authHeader)
@@ -123,21 +130,21 @@ func (l *PartnerStatementLogic) Confirm(req *types.StatementPathRequest, authHea
 	}
 	st, err := l.svcCtx.StatementDB.GetForPartner(req.Id, partnerID)
 	if errors.Is(err, model.ErrStatementNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "对账单不存在")
+		return nil, newAPIError(http.StatusNotFound, "statement not found")
 	}
 	if err != nil {
 		l.Errorf("partner get statement %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询对账单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query statement")
 	}
 	switch st.Status {
 	case model.StatementStatusConfirmed:
-		return nil, newAPIError(http.StatusConflict, "对账单已确认")
+		return nil, newAPIError(http.StatusConflict, "statement already confirmed")
 	case model.StatementStatusDisputed:
-		return nil, newAPIError(http.StatusConflict, "对账单存在未处理异议，请联系运营复核")
+		return nil, newAPIError(http.StatusConflict, "statement has an unresolved dispute, contact operations for review")
 	}
 	if err := l.svcCtx.StatementDB.ConfirmStatement(req.Id, userID); err != nil {
 		l.Errorf("partner confirm statement %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "确认对账单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to confirm statement")
 	}
 	detail, _ := json.Marshal(map[string]any{"id": req.Id, "partner_id": partnerID, "split_amount": st.SplitAmount, "diff": st.Diff})
 	_ = l.svcCtx.ProjectionDB.LogAudit(&model.OrderAuditLog{
@@ -147,8 +154,10 @@ func (l *PartnerStatementLogic) Confirm(req *types.StatementPathRequest, authHea
 	return &types.StatementResponse{Statement: toStatementView(got)}, nil
 }
 
-// Dispute 合作方对结算差异提出异议（GP-404 差异处理）：仅当存在差异
-// （diff ≠ 0）时才可提，理由必填留痕；异议后单据转 disputed，须运营复核。
+// Dispute partner files a dispute over settlement differences (GP-404
+// difference handling): only allowed when a difference exists (diff ≠ 0), a
+// reason is required for the record; after the dispute the document moves to
+// disputed and requires operations review.
 func (l *PartnerStatementLogic) Dispute(req *types.DisputeStatementRequest, authHeader string) (*types.StatementResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	partnerID, err := requirePartnerRole(l.ctx, l.svcCtx, authHeader)
@@ -157,31 +166,33 @@ func (l *PartnerStatementLogic) Dispute(req *types.DisputeStatementRequest, auth
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if len(reason) < 2 {
-		return nil, newAPIError(http.StatusBadRequest, "异议理由不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "dispute reason cannot be empty")
 	}
 	if len(reason) > 256 {
-		return nil, newAPIError(http.StatusBadRequest, "异议理由过长")
+		return nil, newAPIError(http.StatusBadRequest, "dispute reason too long")
 	}
 	st, err := l.svcCtx.StatementDB.GetForPartner(req.Id, partnerID)
 	if errors.Is(err, model.ErrStatementNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "对账单不存在")
+		return nil, newAPIError(http.StatusNotFound, "statement not found")
 	}
 	if err != nil {
 		l.Errorf("partner get statement %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询对账单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query statement")
 	}
 	if st.Status == model.StatementStatusConfirmed {
-		return nil, newAPIError(http.StatusConflict, "对账单已确认，不可再提异议")
+		return nil, newAPIError(http.StatusConflict, "statement already confirmed, no further disputes allowed")
 	}
 	if st.Diff == 0 {
-		return nil, newAPIError(http.StatusConflict, "该周期无结算差异，无需提异议")
+		return nil, newAPIError(http.StatusConflict, "no settlement difference in this period, no dispute needed")
 	}
 	if err := l.svcCtx.StatementDB.DisputeStatement(req.Id, userID, reason); err != nil {
 		l.Errorf("partner dispute statement %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "提异议失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to file dispute")
 	}
-	// GP-404 异议版本化留痕：每轮异议一条（含当时差异快照），主表只留
-	// 最新一轮；留痕失败不阻断异议主流程（时间线可事后按审计补）。
+	// GP-404 versioned dispute records: one row per dispute round (including a
+	// snapshot of the difference at that time), the main table keeps only the
+	// latest round; record failure does not block the main dispute flow (the
+	// timeline can be reconstructed from audit later).
 	round, err := l.svcCtx.StatementDB.RecordDisputeRound(req.Id, userID, reason, st.Diff)
 	if err != nil {
 		l.Errorf("record dispute round statement %d failed: %v", req.Id, err)
@@ -194,8 +205,10 @@ func (l *PartnerStatementLogic) Dispute(req *types.DisputeStatementRequest, auth
 	return &types.StatementResponse{Statement: toStatementView(got)}, nil
 }
 
-// Differences 结算差异清单（本人名下 diff ≠ 0 的单据，按差异绝对值降序）——
-// 合作方侧自查入口，与运营侧 Get/List 同源同口径。
+// Differences settlement difference list (the caller's own documents with
+// diff ≠ 0, ordered by absolute difference descending) — the partner-side
+// self-check entry point, sourced from the same data with the same scope as
+// the operations-side Get/List.
 func (l *PartnerStatementLogic) Differences(req *types.StatementListRequest, authHeader string) (*types.StatementListResponse, error) {
 	partnerID, err := requirePartnerRole(l.ctx, l.svcCtx, authHeader)
 	if err != nil {
@@ -204,7 +217,7 @@ func (l *PartnerStatementLogic) Differences(req *types.StatementListRequest, aut
 	rows, err := l.svcCtx.StatementDB.ListDifferences(partnerID, strings.TrimSpace(req.Vendor), 50)
 	if err != nil {
 		l.Errorf("partner list differences failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询结算差异失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query settlement differences")
 	}
 	items := make([]types.StatementView, 0, len(rows))
 	for _, r := range rows {

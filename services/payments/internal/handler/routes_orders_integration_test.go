@@ -443,7 +443,7 @@ func TestRoutes_CreateOrderPaymentDisabled(t *testing.T) {
 	}
 	code, body = do(t, http.MethodPost, env.base+"/games/nopay-game/orders", player,
 		`{"sku_id":"sku-nopay"}`)
-	if code != http.StatusForbidden || !strings.Contains(body, "未开通支付") {
+	if code != http.StatusForbidden || !strings.Contains(body, "not enabled for this game") {
 		t.Fatalf("payment disabled order = %d body=%s, want 403", code, body)
 	}
 }

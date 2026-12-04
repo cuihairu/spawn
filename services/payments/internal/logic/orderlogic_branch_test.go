@@ -37,7 +37,7 @@ func TestCourierErrorArms(t *testing.T) {
 	}
 	// 未知码 502 消息体应携带 Courier 原始 message（排障线索不丢）
 	got := courierError(&courier.APIError{Code: "SOMETHING_ELSE", Message: "boom"})
-	if got.Error() != "支付服务错误：boom" {
+	if got.Error() != "payment service error: boom" {
 		t.Fatalf("default message = %q", got.Error())
 	}
 }

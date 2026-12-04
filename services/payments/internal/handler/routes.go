@@ -18,8 +18,9 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// RegisterHandlers 路由装配：玩家支付面（平台 JWT，scope=path gameId）、
-// 商品配置管理面（角色经 game-catalog /me）、渠道 S2S 回调（验签接缝）。
+// RegisterHandlers route wiring: player payment surface (platform JWT,
+// scope=path gameId), product config admin surface (role via game-catalog
+// /me), channel S2S callback (signature verification seam).
 func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	auth := AuthMiddleware(svcCtx)
 
@@ -27,25 +28,28 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodGet, Path: "/healthz", Handler: HealthHandler()},
 	})
 
-	// 玩家面：下单/订单查询/我的订单/可购 SKU（Bearer 透传 Courier，归属在 Courier 侧）
+	// Player surface: order creation / order lookup / my orders / purchasable
+	// SKUs (Bearer forwarded to Courier, ownership lives on the Courier side).
 	playerRoutes := []rest.Route{
 		{Method: http.MethodPost, Path: "/games/:gameId/orders", Handler: CreateOrderHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/games/:gameId/orders/:orderId", Handler: GetOrderHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/games/:gameId/orders", Handler: ListMyOrdersHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/games/:gameId/skus", Handler: ListSkusHandler(svcCtx)},
-		// GP-305 玩家侧：领取/我的券（平台 JWT）
+		// GP-305 player surface: claim / my coupons (platform JWT)
 		{Method: http.MethodPost, Path: "/coupons/:id/claim", Handler: ClaimCouponHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/coupons/my", Handler: MyCouponsHandler(svcCtx)},
 	}
 	server.AddRoutes(rest.WithMiddleware(auth, playerRoutes...))
 
-	// 管理面：商品配置 + 发货接口/补单 + 订单投影检索/审计/退款适配（platform_admin/operator）
+	// Admin surface: product config + delivery endpoints / redelivery +
+	// order projection lookup / audit / refund adapters (platform_admin/operator)
 	adminRoutes := []rest.Route{
 		{Method: http.MethodPost, Path: "/admin/products/:id", Handler: CreateProductHandler(svcCtx)},
 		{Method: http.MethodPatch, Path: "/admin/products/:id/enabled", Handler: SetProductEnabledHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/games/:gameId/products", Handler: ListProductsHandler(svcCtx)},
-		// GP-202 部署面 SKU 登记：把商品价格表经 Courier 管理面登记/改价到
-		// teller（未接线 503 在 payments 侧）
+		// GP-202 deploy-surface SKU registration: register / re-price the game's
+		// product price table into teller via the Courier admin surface (unwired
+		// 503 lives on the payments side).
 		{Method: http.MethodPost, Path: "/admin/games/:gameId/products/sync", Handler: SyncSkusHandler(svcCtx)},
 		{Method: http.MethodPut, Path: "/admin/games/:gameId/delivery", Handler: SetDeliveryEndpointHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/games/:gameId/delivery", Handler: GetDeliveryEndpointHandler(svcCtx)},
@@ -55,12 +59,15 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodGet, Path: "/admin/orders", Handler: AdminListOrdersHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/orders/:orderId", Handler: AdminGetOrderHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/admin/orders/:orderId/refund", Handler: CreateRefundHandler(svcCtx)},
-		// GP-204 断单对账重发（courier 管理面同步执行；courier 权威判定 PAID 态，
-		// 已发货/已关闭 409 不二次发货；未接线 fail-closed 503 不伪造成功）
+		// GP-204 broken-order reconciliation redelivery (executed synchronously
+		// by the Courier admin surface; Courier is authoritative for the PAID
+		// state, shipped/closed returns 409 without a second delivery; unwired
+		// fails closed with 503 rather than faking success)
 		{Method: http.MethodPost, Path: "/admin/orders/:orderId/redeliver", Handler: CourierRedeliverHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/refunds", Handler: ListRefundsHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/audit", Handler: ListAuditHandler(svcCtx)},
-		// GP-205 厂商对账单：生成/列表/详情/结算单录入/确认/导出（先确认不自动打款）
+		// GP-205 vendor statements: generate / list / detail / settlement entry /
+		// confirm / export (confirm first, never auto-payment)
 		{Method: http.MethodPost, Path: "/admin/statements", Handler: GenerateStatementHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/statements", Handler: ListStatementsHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/statements/:id", Handler: GetStatementHandler(svcCtx)},
@@ -69,7 +76,8 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodPost, Path: "/admin/statements/:id/resolve", Handler: ResolveDisputeHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/statements/:id/disputes", Handler: DisputeRoundsHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/statements/:id/export", Handler: ExportStatementHandler(svcCtx)},
-		// GP-305 优惠券管理面：定义/状态机/列表/详情（platform_admin/operator）
+		// GP-305 coupon admin surface: definitions / state machine / list /
+		// detail (platform_admin/operator)
 		{Method: http.MethodPost, Path: "/admin/coupons", Handler: CreateCouponHandler(svcCtx)},
 		{Method: http.MethodPut, Path: "/admin/coupons/:id", Handler: UpdateCouponHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/admin/coupons/:id/publish", Handler: PublishCouponHandler(svcCtx)},
@@ -80,9 +88,11 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	}
 	server.AddRoutes(rest.WithMiddleware(auth, adminRoutes...))
 
-	// 合作方自助面（GP-404 F12/F23）：账单确认与结算差异，角色 partner +
-	// game-catalog 绑定的 partner_id 行级隔离（requirePartnerRole 在 logic 内
-	// 权威判定，与 adminRoutes 共用同一 AuthMiddleware 解析令牌）。
+	// Partner self-service surface (GP-404 F12/F23): statement confirmation and
+	// settlement differences, role partner + row-level isolation on the
+	// game-catalog-bound partner_id (requirePartnerRole decides authoritatively
+	// inside logic; shares the same AuthMiddleware that parses the token with
+	// adminRoutes).
 	partnerRoutes := []rest.Route{
 		{Method: http.MethodGet, Path: "/partner/statements", Handler: PartnerListStatementsHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/partner/statements/differences", Handler: PartnerStatementDifferencesHandler(svcCtx)},
@@ -93,45 +103,49 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	}
 	server.AddRoutes(rest.WithMiddleware(auth, partnerRoutes...))
 
-	// 渠道 S2S 回调：验签先于 body 解析（payment.md 安全边界 2），无 Bearer
+	// Channel S2S callback: signature verification before body parsing
+	// (payment.md security boundary 2), no Bearer
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodPost, Path: "/callback/:channel", Handler: CallbackHandler(svcCtx)},
 	})
 
-	// 发货分发 webhook（GP-203）：teller Deliver 钩子的签名落地面，S2S
-	// 专用，不进网关反代；验签先于 body 解析。
+	// Delivery dispatch webhook (GP-203): landing surface for the teller Deliver
+	// hook signature, S2S-only, not reverse-proxied by the gateway;
+	// verification before body parsing.
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodPost, Path: "/internal/deliveries", Handler: DispatchHandler(svcCtx)},
 	})
 
-	// S2S 订单事实查询（GP-307）：courier-adapter 售后工单 orderId 归属
-	// 强校验，专用不进网关反代。
+	// S2S order fact lookup (GP-307): courier-adapter after-sales tickets get
+	// strict orderId ownership validation, dedicated and not reverse-proxied by
+	// the gateway.
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/internal/orders/:orderId", Handler: InternalGetOrderHandler(svcCtx)},
 	})
 }
 
-// AuthMiddleware 平台 JWT 认证（user-service 签发，本服务仅校验；注入原始
-// Authorization 头供角色 /me 查询透传）。
+// AuthMiddleware platform JWT authentication (issued by user-service, this
+// service only verifies; injects the raw Authorization header for role /me
+// lookups).
 func AuthMiddleware(svcCtx *svc.ServiceContext) rest.Middleware {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
 			if !strings.HasPrefix(authHeader, "Bearer ") {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"缺少认证令牌"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"missing auth token"}`))
 				return
 			}
 			token := strings.TrimSpace(authHeader[len("Bearer "):])
 			if token == "" {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"令牌不能为空"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"token must not be empty"}`))
 				return
 			}
 			claims, err := svcCtx.Auth.ParseToken(token)
 			if err != nil {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"无效的令牌"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"invalid token"}`))
 				return
 			}
 			ctx := context.WithValue(r.Context(), "user_id", claims.UserId)
@@ -164,14 +178,18 @@ func authHeaderFrom(r *http.Request) string {
 	return ""
 }
 
-// courierAuthFrom 提取客户端携带的 Courier 会话令牌（GP-202 决策：客户端带
-// Courier token）。客户端经 GP-201 代登录/票据兑换取得 scope-bound Courier
-// accessToken 后，把它放在 X-Courier-Authorization 头随下单/订单请求传入；
-// 本服务原样透传给 Courier，绝不透传平台 JWT——平台 token 无 scope、Courier
-// RequireAuth 只认自签 opaque token，透传平台 JWT 必 502「auth: invalid
-// credentials」，违反接入设计 §1 红线「不假设 JWT 互通。Spawn 只代登录」。
-// 值形如 "Bearer <courier accessToken>"；裸 token 自动补前缀（宽容），缺失
-// 返回空串由逻辑层 fail-closed 拒绝。
+// courierAuthFrom extracts the Courier session token carried by the client
+// (GP-202 decision: client carries a Courier token). After the client obtains a
+// scope-bound Courier accessToken via GP-201 proxy login / ticket exchange, it
+// passes it in the X-Courier-Authorization header with order/order-request
+// calls; this service forwards it to Courier verbatim and never forwards the
+// platform JWT — the platform token carries no scope, Courier RequireAuth only
+// accepts self-signed opaque tokens, so forwarding the platform JWT would
+// always 502 with "auth: invalid credentials", violating the onboarding
+// design §1 red line "do not assume JWT interoperability. Spawn only proxies
+// logins". Values look like "Bearer <courier accessToken>"; a bare token gets
+// the prefix auto-added (tolerant), and a missing value returns an empty
+// string that the logic layer rejects fail-closed.
 func courierAuthFrom(r *http.Request) string {
 	v := strings.TrimSpace(r.Header.Get("X-Courier-Authorization"))
 	if v == "" {
@@ -286,8 +304,9 @@ func ListProductsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// SyncSkusHandler GP-202 部署面 SKU 登记：该游戏商品价格表经 Courier 管理面
-// AdminSku 登记/改价到 teller（部分失败逐条留痕）。
+// SyncSkusHandler GP-202 deploy-surface SKU registration: registers /
+// re-prices the game's product price table into teller via the Courier admin
+// surface AdminSku (partial failures leave per-item traces).
 func SyncSkusHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.GamePathRequest
@@ -304,13 +323,15 @@ func SyncSkusHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// CallbackHandler 渠道 S2S 回调：原生验签接缝（sandbox HMAC / real 占位）。
-// 验签先于解析，签名缺失/不匹配一律 403（payment.md 安全边界 2）。
+// CallbackHandler channel S2S callback: native signature verification seam
+// (sandbox HMAC / real placeholder). Verification before parsing; missing or
+// mismatched signatures always 403 (payment.md security boundary 2).
 func CallbackHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// 只解析 path 变量：httpx.Parse 会在 Content-Type: application/json 时
-		// 预读并消费 r.Body，使验签取到的原始字节为空 → 真实渠道回调（带
-		// JSON content type）一律 403「回调签名无效」。
+		// Parse path variables only: httpx.Parse pre-reads and consumes r.Body
+		// when Content-Type is application/json, leaving the raw bytes for
+		// signature verification empty → real channel callbacks (with JSON
+		// content type) would always 403 with "invalid callback signature".
 		var req types.ChannelPathRequest
 		if err := httpx.ParsePath(r, &req); err != nil {
 			httpx.ErrorCtx(r.Context(), w, err)
@@ -323,10 +344,11 @@ func CallbackHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		}
 		signature, meta := channelNativeSignature(r)
 		if signature == "" && req.Channel != channel.AlipayName {
-			// 支付宝异步通知的签名是表单字段 sign（适配器内解析 rawBody），
-			// 其余渠道必须携带签名头（sandbox X-Payment-Signature / 微信
-			// Wechatpay-Signature）。
-			httpx.ErrorCtx(r.Context(), w, logic.NewAPIError(http.StatusForbidden, "回调签名缺失"))
+			// Alipay async notification signatures come from the form field sign
+			// (the adapter parses rawBody); other channels must carry a
+			// signature header (sandbox X-Payment-Signature / WeChat
+			// Wechatpay-Signature).
+			httpx.ErrorCtx(r.Context(), w, logic.NewAPIError(http.StatusForbidden, "callback signature missing"))
 			return
 		}
 		if err := logic.NewCallbackLogic(r.Context(), svcCtx).Handle(req.Channel, rawBody, signature, meta); err != nil {
@@ -337,10 +359,13 @@ func CallbackHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// channelNativeSignature 提取渠道原生签名与验签元数据（GP-202）。
-// 微信 v3 走 Wechatpay-Signature/-Timestamp/-Nonce/-Serial 头（适配器需
-// platform-serial 选平台证书）；支付宝签名是表单字段（适配器内解析 body，
-// 此处返回空 signature 由调用方按渠道放行）；其余渠道沿用 X-Payment-* 头。
+// channelNativeSignature extracts the channel's native signature and
+// verification metadata (GP-202). WeChat v3 uses the
+// Wechatpay-Signature/-Timestamp/-Nonce/-Serial headers (the adapter needs
+// platform-serial to select the platform certificate); the Alipay signature
+// is a form field (the adapter parses the body, so this returns an empty
+// signature and the caller lets it through per channel); other channels use
+// the X-Payment-* headers.
 func channelNativeSignature(r *http.Request) (string, map[string]string) {
 	meta := map[string]string{
 		"timestamp": r.Header.Get("X-Payment-Timestamp"),
@@ -359,8 +384,9 @@ func channelNativeSignature(r *http.Request) (string, map[string]string) {
 	return r.Header.Get("X-Payment-Signature"), meta
 }
 
-// DispatchHandler 发货分发 webhook（GP-203）：验签先于 body 解析，签名
-// 缺失/不匹配一律 403；投递失败 502（teller Deliver 钩子据此停单 PAID）。
+// DispatchHandler delivery dispatch webhook (GP-203): verification before body
+// parsing, missing/mismatched signatures always 403; dispatch failures return
+// 502 (the teller Deliver hook stops the order at PAID accordingly).
 func DispatchHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -376,10 +402,12 @@ func DispatchHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// InternalGetOrderHandler S2S 订单事实查询（GP-307）：courier-adapter 售后
-// 工单校验 orderId 归属（game_id/account_id）。X-Internal-Token 先于解析
-// 严格比对，未配置恒 403（fail-closed）；404 不泄露更多（订单不存在与
-// 不属于本人同一口径由调用方判定）。
+// InternalGetOrderHandler S2S order fact lookup (GP-307): courier-adapter
+// after-sales tickets validate orderId ownership (game_id/account_id).
+// X-Internal-Token is strictly compared before parsing; when unset it is
+// always 403 (fail-closed); the 404 leaks no more detail (whether the order
+// does not exist or is not the caller's is judged by the caller on the same
+// footing).
 func InternalGetOrderHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("X-Internal-Token")
@@ -400,7 +428,7 @@ func InternalGetOrderHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, logic.NewAPIError(http.StatusInternalServerError, "查询订单失败"))
+			httpx.ErrorCtx(r.Context(), w, logic.NewAPIError(http.StatusInternalServerError, "order query failed"))
 			return
 		}
 		httpx.OkJsonCtx(r.Context(), w, map[string]any{"order": order})
@@ -549,7 +577,8 @@ func CreateRefundHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// CourierRedeliverHandler GP-204 断单对账重发管理适配（courier 管理面同步执行）。
+// CourierRedeliverHandler GP-204 broken-order reconciliation redelivery admin
+// adapter (executed synchronously by the Courier admin surface).
 func CourierRedeliverHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.OrderPathRequest
@@ -678,7 +707,8 @@ func ConfirmStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ExportStatementHandler 导出对账单 CSV（text/csv 下载；内容型响应，非 JSON）。
+// ExportStatementHandler exports statement CSV (text/csv download; a
+// content-type response, not JSON).
 func ExportStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementPathRequest
@@ -698,7 +728,8 @@ func ExportStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ResolveDisputeHandler 运营复核处理合作方异议（GP-404 结算差异处理）。
+// ResolveDisputeHandler operations review handling of partner disputes (GP-404
+// settlement difference resolution).
 func ResolveDisputeHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementPathRequest
@@ -715,7 +746,8 @@ func ResolveDisputeHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// DisputeRoundsHandler 异议轮次时间线（管理面，GP-404 版本化留痕）。
+// DisputeRoundsHandler dispute round timeline (admin surface, GP-404 versioned
+// audit trail).
 func DisputeRoundsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementPathRequest
@@ -732,9 +764,10 @@ func DisputeRoundsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- GP-404 合作方自助账单面（角色 partner + partner_id 行级隔离） ----
+// ---- GP-404 partner self-service billing surface (role partner + partner_id
+// row-level isolation) ----
 
-// PartnerListStatementsHandler 合作方账单列表（本人名下）。
+// PartnerListStatementsHandler partner statement list (own statements).
 func PartnerListStatementsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.PartnerStatementListRequest
@@ -751,7 +784,7 @@ func PartnerListStatementsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerGetStatementHandler 合作方账单详情。
+// PartnerGetStatementHandler partner statement detail.
 func PartnerGetStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementPathRequest
@@ -768,7 +801,8 @@ func PartnerGetStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// PartnerExportStatementHandler 合作方账单 CSV 导出（作用域同详情）。
+// PartnerExportStatementHandler partner statement CSV export (scope same as
+// the detail view).
 func PartnerExportStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementPathRequest
@@ -788,7 +822,8 @@ func PartnerExportStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc 
 	}
 }
 
-// PartnerConfirmStatementHandler 合作方账单确认（先确认不自动打款）。
+// PartnerConfirmStatementHandler partner statement confirmation (confirm
+// first, never auto-payment).
 func PartnerConfirmStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementPathRequest
@@ -805,7 +840,8 @@ func PartnerConfirmStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc
 	}
 }
 
-// PartnerDisputeStatementHandler 合作方对结算差异提异议。
+// PartnerDisputeStatementHandler partner files a dispute over a settlement
+// difference.
 func PartnerDisputeStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.DisputeStatementRequest
@@ -822,7 +858,8 @@ func PartnerDisputeStatementHandler(svcCtx *svc.ServiceContext) http.HandlerFunc
 	}
 }
 
-// PartnerStatementDifferencesHandler 合作方结算差异清单（diff ≠ 0）。
+// PartnerStatementDifferencesHandler partner settlement difference list
+// (diff != 0).
 func PartnerStatementDifferencesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.StatementListRequest

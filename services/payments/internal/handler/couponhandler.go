@@ -1,7 +1,9 @@
 package handler
 
-// GP-305 优惠券 handler：管理面（券定义/状态机/列表/详情）+ 玩家侧（领取/
-// 我的券）。下单券报价在 CreateOrder 流程内（服务端计算，客户端不下发金额）。
+// GP-305 coupon handlers: admin surface (coupon definitions / state machine /
+// list / detail) + player surface (claim / my coupons). Order-time coupon
+// quotes live inside the CreateOrder flow (computed server-side; the client
+// never sends amounts).
 
 import (
 	"net/http"
@@ -125,7 +127,7 @@ func GetCouponHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 玩家侧 ----
+// ---- Player surface ----
 
 func ClaimCouponHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

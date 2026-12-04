@@ -102,7 +102,7 @@ func TestResolve_MissingFields(t *testing.T) {
 	defer stub.Close()
 
 	_, err := NewClient(stub.URL, "tok", time.Second).Resolve("g")
-	if err == nil || !strings.Contains(err.Error(), "缺 courierGameId/env") {
+	if err == nil || !strings.Contains(err.Error(), "missing courierGameId/env") {
 		t.Fatalf("err = %v, want missing-fields error", err)
 	}
 }

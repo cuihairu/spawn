@@ -524,8 +524,8 @@ func TestPermanent_NonAPIError(t *testing.T) {
 
 func TestRejectNote_NonAPIError(t *testing.T) {
 	// 非 APIError 时 note 用原始错误消息。
-	if got := rejectNote(errors.New("boom")); got != "courier 拒绝: boom" {
-		t.Fatalf("rejectNote = %q, want courier 拒绝: boom", got)
+	if got := rejectNote(errors.New("boom")); got != "courier rejected: boom" {
+		t.Fatalf("rejectNote = %q, want courier rejected: boom", got)
 	}
 }
 

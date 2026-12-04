@@ -1,13 +1,17 @@
 package model
 
-// GP-204 订单只读投影 + 审计 + 退款/冲正管理适配。
+// GP-204 order read-only projection + audit + refund/correction admin adapter.
 //
-// 投影是订单 id 为键的事实副本（接入设计 §3.1：Spawn 后台经只读投影读
-// 订单事实），状态一律来自 Courier 上报（下单快照 CREATED / 渠道回调
-// PAID / 发货投递 DELIVERED），本服务**不维护可独立推进的第二状态机**。
-// Courier 无全局订单 HTTP 管理 API（调研 §4 边界 6），运营查询/检索经
-// 本投影。退款/冲正为管理适配接缝：登记 PENDING 意图 + 状态映射，执行
-// 待 Courier 退款端点（提案）接入，**不假设其存在、不伪造执行成功**。
+// The projection is a fact copy keyed by order id (integration design §3.1:
+// the Spawn admin reads order facts through the read-only projection); status
+// always comes from Courier reports (order placement snapshot CREATED /
+// channel callback PAID / delivery dispatch DELIVERED), and this service
+// **does not maintain an independently advancing second state machine**.
+// Courier has no global order HTTP admin API (research §4 boundary 6), so
+// operations queries/searches go through this projection. Refund/correction
+// is the admin adapter seam: register the PENDING intent + status mapping;
+// execution awaits the Courier refund endpoint (proposal) integration,
+// **assuming nothing about its existence and never faking execution success**.
 
 import (
 	"database/sql"
@@ -21,8 +25,10 @@ var (
 	ErrRefundRequestNotFound   = errors.New("refund request not found")
 )
 
-// OrderProjection 订单事实副本（状态= Courier 上报值，非本服务推进）。
-// PartnerId 为商户归属（下单时从服务端商品快照落定，对账按商户维度聚合）。
+// OrderProjection is the order fact copy (status = the value reported by
+// Courier, not advanced by this service). PartnerId is the merchant
+// attribution (fixed at order placement from the server-side product
+// snapshot; reconciliation aggregates by merchant).
 type OrderProjection struct {
 	OrderId     string `json:"order_id"`
 	GameId      string `json:"game_id"`
@@ -32,12 +38,15 @@ type OrderProjection struct {
 	ProductId   string `json:"product_id"`
 	Form        string `json:"form"`
 	AmountCents int64  `json:"amount_cents"`
-	// DiscountCents 优惠承担（GP-305 券折让：下单时服务端按券报价计算，
-	// 供 GP-205 分成基数 split_base=实付-优惠-退款 冲减；Courier 实收仍为
-	// 列表价，折让为本侧账本）
+	// DiscountCents is the discount borne (GP-305 coupon discount: computed
+	// server-side from the coupon quote at order placement, offsetting the
+	// GP-205 revenue-share base split_base = paid − discount − refunds;
+	// what Courier collects is still the list price, the discount lives in
+	// our ledger)
 	DiscountCents int64 `json:"discount_cents"`
-	// BaseQuantity 基础购买量（下单时从服务端商品配置固化，GP-302 倍率
-	// 赠送的基础量；后改商品不改变旧订单）
+	// BaseQuantity is the base purchase quantity (fixed at order placement
+	// from server-side product configuration; the base amount GP-302
+	// multiplies for bonuses; later product changes do not alter old orders)
 	BaseQuantity int64  `json:"base_quantity"`
 	Currency     string `json:"currency"`
 	Status       string `json:"status"`
@@ -47,7 +56,8 @@ type OrderProjection struct {
 	UpdatedAt    string `json:"updated_at"`
 }
 
-// OrderAuditLog 运营查询/退款操作审计（GP-004 模型：actor/action/资源/detail）。
+// OrderAuditLog audits operations queries/refund actions (GP-004 model:
+// actor/action/resource/detail).
 type OrderAuditLog struct {
 	Id        int64  `json:"id"`
 	OrderId   string `json:"order_id"`
@@ -59,22 +69,23 @@ type OrderAuditLog struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// RefundRequest 退款/冲正意图（管理适配；执行待 Courier 退款端点接入）。
+// RefundRequest is a refund/correction intent (admin adapter; execution awaits the Courier refund endpoint).
 type RefundRequest struct {
 	Id          int64  `json:"id"`
 	OrderId     string `json:"order_id"`
 	Action      string `json:"action"` // REFUND / CORRECTION
 	AmountCents int64  `json:"amount_cents"`
 	Reason      string `json:"reason"`
-	Status      string `json:"status"` // PENDING / EXECUTED / REJECTED（状态映射）
+	Status      string `json:"status"` // PENDING / EXECUTED / REJECTED (status mapping)
 	Note        string `json:"note"`
 	CreatedBy   int64  `json:"created_by"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
 }
 
-// 退款意图状态（映射：PENDING → 执行器 → EXECUTED/REJECTED；执行器为
-// Courier 退款端点提案，接入前保持 PENDING 不伪造成功）。
+// Refund intent statuses (mapping: PENDING → executor → EXECUTED/REJECTED;
+// the executor is the Courier refund endpoint proposal and stays PENDING
+// until integrated — no faked success).
 const (
 	RefundStatusPending  = "PENDING"
 	RefundStatusExecuted = "EXECUTED"
@@ -90,7 +101,7 @@ func scanProjection(p *OrderProjection) []any {
 		&p.AmountCents, &p.DiscountCents, &p.BaseQuantity, &p.Currency, &p.Status, &p.PaidAt, &p.DeliveredAt, &p.CreatedAt, &p.UpdatedAt}
 }
 
-// OrderProjectionModel 投影/审计/退款数据访问。
+// OrderProjectionModel is the projection/audit/refund data access.
 type OrderProjectionModel struct {
 	db *sql.DB
 }
@@ -196,14 +207,14 @@ func (m *OrderProjectionModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建订单投影表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create order projection tables (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
 	return nil
 }
 
-// UpsertFromOrder 落订单快照（CREATED 起；幂等）。
+// UpsertFromOrder persists the order snapshot (from CREATED; idempotent).
 func (m *OrderProjectionModel) UpsertFromOrder(p *OrderProjection) error {
 	now := nowUTC()
 	if p.CreatedAt == "" {
@@ -219,7 +230,7 @@ func (m *OrderProjectionModel) UpsertFromOrder(p *OrderProjection) error {
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "syntax") || strings.Contains(err.Error(), "near") {
-			// MySQL 回退（ON CONFLICT 为 SQLite 语法）
+			// MySQL fallback (ON CONFLICT is SQLite syntax)
 			_, err2 := m.db.Exec(
 				`INSERT INTO order_projection (order_id, game_id, partner_id, account_id, sku_id, product_id, form, amount_cents, discount_cents, base_quantity, currency, status, paid_at, delivered_at, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -234,7 +245,8 @@ func (m *OrderProjectionModel) UpsertFromOrder(p *OrderProjection) error {
 	return nil
 }
 
-// MarkPaid 回调上报 PAID（状态值来自 Courier，非本服务推进）。
+// MarkPaid records PAID from the callback (the status value comes from Courier,
+// not advanced by this service).
 func (m *OrderProjectionModel) MarkPaid(orderID, paidAt string) error {
 	_, err := m.db.Exec(
 		`UPDATE order_projection SET status = 'PAID', paid_at = ?, updated_at = ? WHERE order_id = ?`,
@@ -243,7 +255,7 @@ func (m *OrderProjectionModel) MarkPaid(orderID, paidAt string) error {
 	return err
 }
 
-// MarkDelivered 发货投递成功上报 DELIVERED。
+// MarkDelivered records DELIVERED on successful delivery dispatch.
 func (m *OrderProjectionModel) MarkDelivered(orderID, deliveredAt string) error {
 	_, err := m.db.Exec(
 		`UPDATE order_projection SET status = 'DELIVERED', delivered_at = ?, updated_at = ? WHERE order_id = ?`,
@@ -252,12 +264,16 @@ func (m *OrderProjectionModel) MarkDelivered(orderID, deliveredAt string) error 
 	return err
 }
 
-// GP-303 首充/累充口径（与 GP-205 实付口径同源，但 CLOSED 语义可能含
-// 退款关闭，累充不把 CLOSED 计入实付——退款经 refund_requests 单独冲减，
-// 避免双重计数）：PAID/DELIVERED 为有效充值订单。
+// GP-303 first/cumulative purchase policy (same source as the GP-205 paid
+// policy, but CLOSED semantics may include refund closures, so cumulative
+// purchase does not count CLOSED as paid — refunds are offset separately
+// via refund_requests, avoiding double counting): PAID/DELIVERED are valid
+// top-up orders.
 
-// HasEarlierPaidOrder 首充判定：该账号该游戏是否已有更早 PAID/DELIVERED
-// 订单（排除当前订单自身——当前单刚被 MarkPaid 计入）。无更早 → 当前即首充。
+// HasEarlierPaidOrder decides first purchase: whether the account already has
+// an earlier PAID/DELIVERED order for this game (excluding the current order
+// itself — it was just counted by MarkPaid). No earlier order → the current
+// one is the first purchase.
 func (m *OrderProjectionModel) HasEarlierPaidOrder(accountID, gameID, excludeOrderID string) (bool, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -268,9 +284,10 @@ func (m *OrderProjectionModel) HasEarlierPaidOrder(accountID, gameID, excludeOrd
 	return n > 0, err
 }
 
-// AccountGameNetCents 累充净额：该账号该游戏 PAID/DELIVERED 订单实付合计
-// − EXECUTED 退款合计（退款经 refund_requests⋈order_projection 按账号+游戏
-// 维度聚合）。
+// AccountGameNetCents is the cumulative net amount: the paid total of the
+// account's PAID/DELIVERED orders for this game minus the EXECUTED refund
+// total (refunds aggregated via refund_requests⋈order_projection by
+// account + game).
 func (m *OrderProjectionModel) AccountGameNetCents(accountID, gameID string) (int64, error) {
 	var paid, refunded int64
 	err := m.db.QueryRow(
@@ -306,7 +323,7 @@ func (m *OrderProjectionModel) Get(orderID string) (*OrderProjection, error) {
 	return &p, nil
 }
 
-// ListByQuery 运营检索（投影事实副本；筛选/分页有界）。
+// ListByQuery is the operations search (projection fact copy; filter/pagination bounded).
 func (m *OrderProjectionModel) ListByQuery(gameId, status, accountId string, limit, offset int) ([]*OrderProjection, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -345,7 +362,7 @@ func (m *OrderProjectionModel) ListByQuery(gameId, status, accountId string, lim
 	return out, rows.Err()
 }
 
-// LogAudit 写操作审计（订单查询/退款请求等管理面动作）。
+// LogAudit writes an operation audit (admin actions such as order queries/refund requests).
 func (m *OrderProjectionModel) LogAudit(log *OrderAuditLog) error {
 	_, err := m.db.Exec(
 		`INSERT INTO order_audit_logs (order_id, actor_id, actor_role, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -354,7 +371,7 @@ func (m *OrderProjectionModel) LogAudit(log *OrderAuditLog) error {
 	return err
 }
 
-// ListAudit 审计列表（orderId 空 = 全部，有界）。
+// ListAudit lists audit entries (empty orderId = all, bounded).
 func (m *OrderProjectionModel) ListAudit(orderId string, limit int) ([]*OrderAuditLog, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -382,7 +399,8 @@ func (m *OrderProjectionModel) ListAudit(orderId string, limit int) ([]*OrderAud
 	return out, rows.Err()
 }
 
-// CreateRefund 登记退款/冲正意图（管理适配接缝；同订单同动作唯一）。
+// CreateRefund registers a refund/correction intent (admin adapter seam;
+// unique per order + action).
 func (m *OrderProjectionModel) CreateRefund(r *RefundRequest) error {
 	now := nowUTC()
 	r.CreatedAt, r.UpdatedAt = now, now
@@ -394,19 +412,23 @@ func (m *OrderProjectionModel) CreateRefund(r *RefundRequest) error {
 	return err
 }
 
-// MarkRefundExecuted 退款执行器置 EXECUTED（Courier 管理面退款端点接受登记后
-// 调用；幂等红线：仅 PENDING 可转移，已终态不覆盖）。PENDING 保持 = 执行未定
-// （瞬态失败重试/未接线），不伪造成功。
+// MarkRefundExecuted sets EXECUTED by the refund executor (called after the
+// Courier admin refund endpoint accepts the registration; idempotency red line:
+// only PENDING may transition, terminal states are never overwritten).
+// Staying PENDING = execution undecided (transient failure retry / not yet
+// wired), no faked success.
 func (m *OrderProjectionModel) MarkRefundExecuted(orderId, action string) error {
 	_, err := m.db.Exec(
 		`UPDATE refund_requests SET status = 'EXECUTED', note = ?, updated_at = ? WHERE order_id = ? AND action = ? AND status = 'PENDING'`,
-		"执行完成", nowUTC(), orderId, action,
+		"执行完成", nowUTC(), orderId, action, // i18n-keep
 	)
 	return err
 }
 
-// MarkRefundRejected 退款执行器置 REJECTED（Courier 确定性拒绝：订单不存在/
-// 未付款/金额超实付，重试无益）。reason 记录拒绝事实（如 Courier 错误码）。
+// MarkRefundRejected sets REJECTED by the refund executor (Courier's
+// deterministic rejections: order not found / unpaid / amount exceeds paid;
+// retrying is pointless). reason records the rejection fact (e.g. the
+// Courier error code).
 func (m *OrderProjectionModel) MarkRefundRejected(orderId, action, reason string) error {
 	_, err := m.db.Exec(
 		`UPDATE refund_requests SET status = 'REJECTED', note = ?, updated_at = ? WHERE order_id = ? AND action = ? AND status = 'PENDING'`,
@@ -430,7 +452,7 @@ func (m *OrderProjectionModel) GetRefund(orderId, action string) (*RefundRequest
 	return &r, nil
 }
 
-// ListRefunds 退款意图列表（状态可筛，有界）。
+// ListRefunds lists refund intents (filterable by status, bounded).
 func (m *OrderProjectionModel) ListRefunds(status string, limit int) ([]*RefundRequest, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50

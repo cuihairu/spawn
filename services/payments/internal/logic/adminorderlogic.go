@@ -1,17 +1,23 @@
 package logic
 
-// GP-204 运营订单管理面：只读投影检索 + 审计 + 退款/冲正管理适配。
+// GP-204 operations order management surface: read-only projection queries +
+// audit + refund/correction management adapter.
 //
-// 投影是订单事实副本（接入设计 §3.1），状态来自 Courier 上报，本服务不
-// 维护第二套可独立推进的状态机。Courier 无全局订单 HTTP 管理 API（调研
-// §4 边界 6），运营检索/审计经本投影；不旁路契约。
+// The projection is a factual copy of orders (integration design §3.1); status
+// comes from Courier reports and this service does not maintain a second state
+// machine advancing on its own. Courier has no global order HTTP admin API
+// (research §4 boundary 6), so operations search/audit go through this
+// projection; the contract is not bypassed.
 //
-// 退款/冲正：管理适配接缝——登记 PENDING 意图 + 退款执行器同步首跑 + 状态
-// 映射（PENDING → 执行器 → EXECUTED/REJECTED）。执行器经 Courier 管理面退款
-// 端点（payment v1.2 /v1/payments/admin/orders/{id}/refund）登记冲减事实；
-// 瞬态失败留 PENDING 由后台扫描续扫，确定性拒绝（订单不存在/未付款/金额超
-// 实付）置 REJECTED。未接线（AdminToken 未配置）时执行器为 nil，保持
-// PENDING 不伪造成功。
+// Refund/correction: management adapter seam — register a PENDING intent +
+// refund executor synchronous first run + status mapping (PENDING → executor
+// → EXECUTED/REJECTED). The executor records the deduction fact via the
+// Courier admin refund endpoint (payment v1.2
+// /v1/payments/admin/orders/{id}/refund); transient failures stay PENDING for
+// the background scan to retry, while deterministic rejections (order not
+// found / unpaid / amount over paid) are set to REJECTED. When unwired
+// (AdminToken not configured) the executor is nil, keeping PENDING and never
+// faking success.
 
 import (
 	"context"
@@ -31,7 +37,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// AdminOrderLogic 运营订单管理面。
+// AdminOrderLogic operations order management surface.
 type AdminOrderLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -56,7 +62,7 @@ func actorFrom(ctx context.Context) (userID int64, ip string) {
 	return userID, ip
 }
 
-// ListOrders 运营订单检索（投影事实副本）；查询动作写审计。
+// ListOrders operations order search (factual projection copy); query actions are audited.
 func (l *AdminOrderLogic) ListOrders(req *types.AdminOrderQueryRequest, authHeader string) (*types.AdminOrderListResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	role, err := l.adminRole(authHeader)
@@ -66,7 +72,7 @@ func (l *AdminOrderLogic) ListOrders(req *types.AdminOrderQueryRequest, authHead
 	rows, err := l.svcCtx.ProjectionDB.ListByQuery(req.GameId, req.Status, req.AccountId, int(req.Limit), int(req.Offset))
 	if err != nil {
 		l.Errorf("list orders failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询订单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query orders")
 	}
 	filter, _ := json.Marshal(map[string]string{
 		"game_id": req.GameId, "status": req.Status, "account_id": req.AccountId,
@@ -81,7 +87,7 @@ func (l *AdminOrderLogic) ListOrders(req *types.AdminOrderQueryRequest, authHead
 	return &types.AdminOrderListResponse{Items: items}, nil
 }
 
-// GetOrder 运营订单详情（投影事实副本）。
+// GetOrder operations order detail (factual projection copy).
 func (l *AdminOrderLogic) GetOrder(req *types.OrderPathRequest, authHeader string) (*types.OrderProjectionView, error) {
 	userID, ip := actorFrom(l.ctx)
 	role, err := l.adminRole(authHeader)
@@ -90,11 +96,11 @@ func (l *AdminOrderLogic) GetOrder(req *types.OrderPathRequest, authHeader strin
 	}
 	row, err := l.svcCtx.ProjectionDB.Get(req.OrderId)
 	if errors.Is(err, model.ErrOrderProjectionNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "订单不存在")
+		return nil, newAPIError(http.StatusNotFound, "order not found")
 	}
 	if err != nil {
 		l.Errorf("get order %s failed: %v", req.OrderId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询订单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query order")
 	}
 	_ = l.svcCtx.ProjectionDB.LogAudit(&model.OrderAuditLog{
 		OrderId: req.OrderId, ActorId: userID, ActorRole: role, Action: "order_view", Ip: ip,
@@ -103,7 +109,7 @@ func (l *AdminOrderLogic) GetOrder(req *types.OrderPathRequest, authHeader strin
 	return &view, nil
 }
 
-// CreateRefund 登记退款/冲正意图（管理适配接缝）+ 退款执行器同步首跑。
+// CreateRefund registers a refund/correction intent (management adapter seam) + the refund executor synchronous first run.
 func (l *AdminOrderLogic) CreateRefund(req *types.CreateRefundRequest, authHeader string) (*types.RefundResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	role, err := l.adminRole(authHeader)
@@ -115,37 +121,37 @@ func (l *AdminOrderLogic) CreateRefund(req *types.CreateRefundRequest, authHeade
 		action = model.RefundActionRefund
 	}
 	if action != model.RefundActionRefund && action != model.RefundActionCorrect {
-		return nil, newAPIError(http.StatusBadRequest, "退款动作仅支持 REFUND/CORRECTION")
+		return nil, newAPIError(http.StatusBadRequest, "refund action supports REFUND/CORRECTION only")
 	}
 	row, err := l.svcCtx.ProjectionDB.Get(req.OrderId)
 	if errors.Is(err, model.ErrOrderProjectionNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "订单不存在")
+		return nil, newAPIError(http.StatusNotFound, "order not found")
 	}
 	if err != nil {
 		l.Errorf("get order %s for refund failed: %v", req.OrderId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询订单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query order")
 	}
 	if row.Status != "PAID" && row.Status != "DELIVERED" && row.Status != "CLOSED" {
-		return nil, newAPIError(http.StatusConflict, "订单未付款，不可退款")
+		return nil, newAPIError(http.StatusConflict, "order not paid, cannot refund")
 	}
 	amount := req.AmountCents
 	if amount <= 0 {
 		amount = row.AmountCents
 	}
 	if amount > row.AmountCents {
-		return nil, newAPIError(http.StatusBadRequest, "退款金额不能超过实付")
+		return nil, newAPIError(http.StatusBadRequest, "refund amount cannot exceed the amount paid")
 	}
 	refund := &model.RefundRequest{
 		OrderId: req.OrderId, Action: action, AmountCents: amount,
 		Reason: req.Reason, Status: model.RefundStatusPending,
-		Note: "登记后由退款执行器经 Courier 管理面执行", CreatedBy: userID,
+		Note: "登记后由退款执行器经 Courier 管理面执行", CreatedBy: userID, // i18n-keep
 	}
 	if err := l.svcCtx.ProjectionDB.CreateRefund(refund); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "Duplicate") {
-			return nil, newAPIError(http.StatusConflict, "该订单已登记过该退款动作")
+			return nil, newAPIError(http.StatusConflict, "this refund action is already registered for the order")
 		}
 		l.Errorf("create refund %s failed: %v", req.OrderId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "登记退款失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to register refund")
 	}
 	detail, _ := json.Marshal(map[string]any{
 		"action": action, "amount_cents": amount, "reason": req.Reason,
@@ -153,20 +159,23 @@ func (l *AdminOrderLogic) CreateRefund(req *types.CreateRefundRequest, authHeade
 	_ = l.svcCtx.ProjectionDB.LogAudit(&model.OrderAuditLog{
 		OrderId: req.OrderId, ActorId: userID, ActorRole: role, Action: "refund_request", Detail: string(detail), Ip: ip,
 	})
-	// GP-402/F24：退款请求事实事件（口径=请求事实，非执行结果；EXECUTED
-	// 口径事件待执行器置 EXECUTED 后补）
+	// GP-402/F24: refund request fact event (scope = request fact, not
+	// execution result; the EXECUTED-scope event is emitted later once the
+	// executor marks it EXECUTED)
 	l.emitRefundRequested(row, action, amount)
-	// 退款执行器同步首跑（PENDING → Courier 管理面退款端点 → EXECUTED/
-	// REJECTED）；瞬态失败留 PENDING 由后台扫描续扫。执行器 nil（AdminToken
-	// 未配）时 ExecuteOne 返回 pending，不伪造成功。
+	// Refund executor synchronous first run (PENDING → Courier admin refund
+	// endpoint → EXECUTED/REJECTED); transient failures stay PENDING for the
+	// background scan to retry. When the executor is nil (AdminToken not
+	// configured) ExecuteOne returns pending and never fakes success.
 	execution := l.svcCtx.RefundExec.ExecuteOne(req.OrderId, action)
 	got, _ := l.svcCtx.ProjectionDB.GetRefund(req.OrderId, action)
 	return &types.RefundResponse{Refund: toRefundView(got), Execution: execution}, nil
 }
 
-// emitRefundRequested 投 refund_requested 事实事件。event_id 由
-// 订单号+动作派生（与 CreateRefund 的 UNIQUE(order,action) 幂等口径一致），
-// 金额取本次登记金额（部分退款按登记值，非订单原价）。fire-and-forget。
+// emitRefundRequested emits the refund_requested fact event. event_id is
+// derived from order id + action (matching the CreateRefund UNIQUE(order,action)
+// idempotency scope); the amount is the registered amount (partial refunds use
+// the registered value, not the original order amount). Fire-and-forget.
 func (l *AdminOrderLogic) emitRefundRequested(row *model.OrderProjection, action string, amount int64) {
 	if !l.svcCtx.AnalyticsSvc.Enabled() {
 		return
@@ -184,7 +193,7 @@ func (l *AdminOrderLogic) emitRefundRequested(row *model.OrderProjection, action
 	})
 }
 
-// ListRefunds 退款/冲正意图列表（状态可筛）。
+// ListRefunds refund/correction intent list (filterable by status).
 func (l *AdminOrderLogic) ListRefunds(req *types.RefundListRequest, authHeader string) (*types.RefundListResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	role, err := l.adminRole(authHeader)
@@ -194,7 +203,7 @@ func (l *AdminOrderLogic) ListRefunds(req *types.RefundListRequest, authHeader s
 	rows, err := l.svcCtx.ProjectionDB.ListRefunds(req.Status, 100)
 	if err != nil {
 		l.Errorf("list refunds failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询退款失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query refunds")
 	}
 	_ = l.svcCtx.ProjectionDB.LogAudit(&model.OrderAuditLog{
 		ActorId: userID, ActorRole: role, Action: "refund_list", Detail: `{"status":"` + req.Status + `"}`, Ip: ip,
@@ -206,7 +215,7 @@ func (l *AdminOrderLogic) ListRefunds(req *types.RefundListRequest, authHeader s
 	return &types.RefundListResponse{Items: items}, nil
 }
 
-// ListAudit 审计列表（orderId 可筛）。
+// ListAudit audit log list (filterable by orderId).
 func (l *AdminOrderLogic) ListAudit(req *types.AuditListRequest, authHeader string) (*types.AuditListResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	role, err := l.adminRole(authHeader)
@@ -216,7 +225,7 @@ func (l *AdminOrderLogic) ListAudit(req *types.AuditListRequest, authHeader stri
 	rows, err := l.svcCtx.ProjectionDB.ListAudit(req.OrderId, 100)
 	if err != nil {
 		l.Errorf("list audit failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询审计失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query audit logs")
 	}
 	_ = l.svcCtx.ProjectionDB.LogAudit(&model.OrderAuditLog{
 		ActorId: userID, ActorRole: role, Action: "audit_list", Detail: `{"order_id":"` + req.OrderId + `"}`, Ip: ip,
@@ -228,25 +237,30 @@ func (l *AdminOrderLogic) ListAudit(req *types.AuditListRequest, authHeader stri
 	return &types.AuditListResponse{Items: items}, nil
 }
 
-// resolveCourierScope spawn game id → Courier scope（GP-002 映射权威，绝不透传
-// spawn 游戏 id 当 Courier scope；与 OrderLogic/CallbackLogic 同款口径）。
+// resolveCourierScope spawn game id → Courier scope (GP-002 mapping is the
+// authority; never pass a spawn game id through as a Courier scope; same scope
+// as OrderLogic/CallbackLogic).
 func (l *AdminOrderLogic) resolveCourierScope(spawnGameID string) (string, string, error) {
 	scope, err := l.svcCtx.ScopeRes.Resolve(spawnGameID)
 	if err != nil {
 		if errors.Is(err, courierscope.ErrMappingNotFound) {
-			return "", "", newAPIError(http.StatusBadGateway, "该游戏未接入 Courier 支付（无映射）")
+			return "", "", newAPIError(http.StatusBadGateway, "this game is not connected to Courier payment (no mapping)")
 		}
 		l.Errorf("resolve courier scope for game %s failed: %v", spawnGameID, err)
-		return "", "", newAPIError(http.StatusBadGateway, "支付接线解析失败")
+		return "", "", newAPIError(http.StatusBadGateway, "failed to resolve payment wiring")
 	}
 	return scope.CourierGameId, scope.Env, nil
 }
 
-// CourierRedeliver 断单对账重发管理适配（payment v1.2 /v1/payments/admin/orders/
-// {id}/redeliver 同步执行）：courier 侧停 PAID（已付未发，发货 webhook 断链）的
-// 订单经管理面重发 Deliver 钩子——幂等，已 DELIVERED/CLOSED 由 courier 权威判定
-// 409 不二次发货（本侧不另做状态预判，投影可能滞后 courier 事实）。管理面未
-// 接线（AdminToken 未配置）fail-closed 503，不伪造重发成功。
+// CourierRedeliver broken-order reconciliation redelivery management adapter
+// (payment v1.2 /v1/payments/admin/orders/{id}/redeliver, synchronous):
+// orders stuck at PAID on the courier side (paid but not delivered, delivery
+// webhook broken) get their Deliver hook redelivered via the admin surface —
+// idempotent; already DELIVERED/CLOSED is authoritatively rejected by courier
+// with 409, no second delivery (this side makes no extra status pre-check,
+// since the projection may lag behind courier facts). When the admin surface
+// is unwired (AdminToken not configured) it fails closed with 503 and never
+// fakes redelivery success.
 func (l *AdminOrderLogic) CourierRedeliver(req *types.OrderPathRequest, authHeader string) (*types.CourierRedeliverResponse, error) {
 	userID, ip := actorFrom(l.ctx)
 	role, err := l.adminRole(authHeader)
@@ -255,17 +269,18 @@ func (l *AdminOrderLogic) CourierRedeliver(req *types.OrderPathRequest, authHead
 	}
 	adminToken := l.svcCtx.Config.Courier.AdminToken
 	if adminToken == "" {
-		return nil, newAPIError(http.StatusServiceUnavailable, "Courier 管理面未接线（未配置管理凭证）")
+		return nil, newAPIError(http.StatusServiceUnavailable, "Courier admin surface not wired (admin credentials not configured)")
 	}
 	row, err := l.svcCtx.ProjectionDB.Get(req.OrderId)
 	if errors.Is(err, model.ErrOrderProjectionNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "订单不存在")
+		return nil, newAPIError(http.StatusNotFound, "order not found")
 	}
 	if err != nil {
 		l.Errorf("get order %s for redeliver failed: %v", req.OrderId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询订单失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query order")
 	}
-	// scope 按订单所属游戏解析（投影是事实副本；绝不把 spawn 游戏 id 当 Courier scope）
+	// scope is resolved from the game the order belongs to (the projection is
+	// a factual copy; never treat a spawn game id as a Courier scope)
 	gameID, env, err := l.resolveCourierScope(row.GameId)
 	if err != nil {
 		return nil, err
@@ -285,39 +300,41 @@ func (l *AdminOrderLogic) CourierRedeliver(req *types.OrderPathRequest, authHead
 	}, nil
 }
 
-// mapRedeliverError 把 Courier 管理面重发错误映射为 HTTP 状态：确定性拒绝
-// （非待发货/订单不存在）对应业务状态，管理凭证无效/未接线 503，其余 502 不
-// 透传内部细节。
+// mapRedeliverError maps Courier admin redelivery errors to HTTP statuses:
+// deterministic rejections (not pending delivery / order not found) map to
+// the corresponding business statuses, invalid/unwired admin credentials map
+// to 503, everything else maps to 502 without leaking internal details.
 func mapRedeliverError(err error) error {
 	var ae *courier.APIError
 	if !errors.As(err, &ae) {
-		return newAPIError(http.StatusBadGateway, "Courier 管理面调用失败")
+		return newAPIError(http.StatusBadGateway, "Courier admin API call failed")
 	}
 	switch ae.Code {
 	case "PAYMENT_ORDER_STATE":
-		return newAPIError(http.StatusConflict, "订单非待发货状态，不可重发")
+		return newAPIError(http.StatusConflict, "order is not in pending-delivery state, cannot redeliver")
 	case "PAYMENT_ORDER_NOT_FOUND":
-		return newAPIError(http.StatusNotFound, "Courier 侧订单不存在")
+		return newAPIError(http.StatusNotFound, "order not found on Courier side")
 	case "COMMON_UNAUTHENTICATED":
-		return newAPIError(http.StatusServiceUnavailable, "Courier 管理凭证无效/未接线")
+		return newAPIError(http.StatusServiceUnavailable, "Courier admin credentials invalid/unwired")
 	}
-	return newAPIError(http.StatusBadGateway, "Courier 管理面调用失败")
+	return newAPIError(http.StatusBadGateway, "Courier admin API call failed")
 }
 
-// adminRole 管理面角色守卫（platform_admin/operator），返回角色供审计。
+// adminRole admin surface role guard (platform_admin/operator), returns the role for audit.
 func (l *AdminOrderLogic) adminRole(authHeader string) (string, error) {
 	return requireAdmin(l.ctx, l.svcCtx, authHeader)
 }
 
-// requireAdmin 管理面角色守卫（platform_admin/operator），返回角色供审计。
-// game-catalog /me 权威判定角色，不信任客户端声明。
+// requireAdmin admin surface role guard (platform_admin/operator), returns the
+// role for audit. game-catalog /me authoritatively decides the role; client
+// claims are not trusted.
 func requireAdmin(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (string, error) {
 	role, _, err := platformRole(ctx, svcCtx, authHeader)
 	if err != nil {
-		return "", newAPIError(http.StatusBadGateway, "角色服务不可用")
+		return "", newAPIError(http.StatusBadGateway, "role service unavailable")
 	}
 	if role != "platform_admin" && role != "operator" {
-		return "", newAPIError(http.StatusForbidden, "无权限执行该操作")
+		return "", newAPIError(http.StatusForbidden, "no permission to perform this action")
 	}
 	return role, nil
 }

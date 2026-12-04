@@ -60,7 +60,7 @@ func TestClientCallNonEnvelopeArm(t *testing.T) {
 		_, _ = w.Write([]byte(`<html>not json</html>`))
 	})
 	_, err := c.ListSkus("g", "prod", "Bearer t")
-	if err == nil || !strings.Contains(err.Error(), "非信封") {
+	if err == nil || !strings.Contains(err.Error(), "not an envelope") {
 		t.Fatalf("err = %v, want non-envelope", err)
 	}
 }

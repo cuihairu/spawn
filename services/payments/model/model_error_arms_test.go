@@ -50,7 +50,7 @@ func modelClosedDB(t *testing.T) *sql.DB {
 }
 
 func TestOpen_Arms(t *testing.T) {
-	// 空 DSN → "datasource 不能为空"
+	// empty DSN -> "datasource must not be empty"
 	if _, err := Open(""); err == nil {
 		t.Fatal("empty dsn = nil, want error")
 	}

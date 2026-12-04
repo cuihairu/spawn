@@ -1,9 +1,12 @@
 package channel
 
-// 真实渠道原生验签的共享加密核（GP-202）：RSA-PKCS1v15 + SHA-256。
+// Shared crypto core for real-channel native signature verification (GP-202):
+// RSA-PKCS1v15 + SHA-256.
 //
-// 凭据无关：验签只用渠道下发的**公开**材料（微信 v3 平台证书 / 支付宝公钥），
-// 不含商户私钥，故可用自签密钥单测；生产由环境变量注入真实材料。
+// Credential-free: verification only uses the **public** material the channel
+// distributes (WeChat Pay v3 platform certificate / Alipay public key), never
+// a merchant private key, so unit tests can use self-signed keys; production
+// injects real material via environment variables.
 
 import (
 	"crypto"
@@ -15,8 +18,9 @@ import (
 	"fmt"
 )
 
-// parseRSAPublicKeyPEM 解析 PEM 载体里的 RSA 公钥。接受两种载体：
-// CERTIFICATE（微信 v3 平台证书）与 PUBLIC KEY（支付宝公钥）。
+// parseRSAPublicKeyPEM parses the RSA public key inside a PEM container.
+// Accepts two containers: CERTIFICATE (WeChat Pay v3 platform certificate)
+// and PUBLIC KEY (Alipay public key).
 func parseRSAPublicKeyPEM(pemBlock string) (*rsa.PublicKey, error) {
 	der, _ := pem.Decode([]byte(pemBlock))
 	if der == nil {
@@ -43,7 +47,8 @@ func parseRSAPublicKeyPEM(pemBlock string) (*rsa.PublicKey, error) {
 	return rsaPub, nil
 }
 
-// verifyRSASHA256 校验 sig 是否为 msg 的 RSA-SHA256 签名（PKCS#1 v1.5）。
+// verifyRSASHA256 verifies that sig is the RSA-SHA256 signature of msg
+// (PKCS#1 v1.5).
 func verifyRSASHA256(keyPEM string, msg, sig []byte) error {
 	pub, err := parseRSAPublicKeyPEM(keyPEM)
 	if err != nil {

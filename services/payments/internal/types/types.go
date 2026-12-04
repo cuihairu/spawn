@@ -1,14 +1,15 @@
 package types
 
-// GP-202 请求/响应类型。
+// GP-202 request/response types.
 
-// Product 商品配置视图（服务端价格 + 商户归属）。
+// Product product config view (server-side price + merchant ownership).
 type Product struct {
 	Id          string `json:"id"`
 	ProductId   string `json:"product_id"`
 	Form        string `json:"form"`
 	AmountCents int64  `json:"amount_cents"`
-	// BaseQuantity 基础购买内容数量（GP-302 倍率赠送的基础量）
+	// BaseQuantity base purchase content quantity (the base amount for GP-202
+	// multiplier gifting)
 	BaseQuantity int64  `json:"base_quantity"`
 	Currency     string `json:"currency"`
 	GameId       string `json:"game_id"`
@@ -18,7 +19,8 @@ type Product struct {
 	UpdatedAt    string `json:"updated_at"`
 }
 
-// Order 订单快照（Courier 只读投影；不复制状态机）。
+// Order order snapshot (Courier read-only projection; does not copy the state
+// machine).
 type Order struct {
 	Id          string `json:"id"`
 	Status      string `json:"status"`
@@ -34,26 +36,27 @@ type Order struct {
 	DeliveredAt string `json:"delivered_at"`
 }
 
-// CreateProductRequest 新建商品（path id = SKU 标识）。
+// CreateProductRequest create a product (path id = SKU identifier).
 type CreateProductRequest struct {
 	Id          string `path:"id"`
 	ProductId   string `json:"product_id"`
 	Form        string `json:"form"`
 	AmountCents int64  `json:"amount_cents"`
-	// BaseQuantity 基础购买内容数量（可选；缺省 0 = 商品无数值内容量）
+	// BaseQuantity base purchase content quantity (optional; default 0 = no
+	// numeric content for the product)
 	BaseQuantity int64  `json:"base_quantity,optional"`
 	Currency     string `json:"currency"`
 	GameId       string `json:"game_id"`
 	PartnerId    int64  `json:"partner_id,optional"`
 }
 
-// SetProductEnabledRequest 上下架商品（path id = SKU 标识）。
+// SetProductEnabledRequest list/delist a product (path id = SKU identifier).
 type SetProductEnabledRequest struct {
 	Id      string `path:"id"`
 	Enabled bool   `json:"enabled"`
 }
 
-// ProductPathRequest path id = SKU 标识。
+// ProductPathRequest path id = SKU identifier.
 type ProductPathRequest struct {
 	Id string `path:"id"`
 }
@@ -62,15 +65,17 @@ type ProductListResponse struct {
 	Items []Product `json:"items"`
 }
 
-// SkuSyncItem 单个 SKU 登记结果（partial 失败逐条留痕，错误只报码不透传内部细节）。
+// SkuSyncItem single SKU registration result (partial failures leave per-item
+// traces; only the error code is reported, internal details are not leaked).
 type SkuSyncItem struct {
 	SkuId  string `json:"skuId"`
 	Synced bool   `json:"synced"`
 	Error  string `json:"error,omitempty"`
 }
 
-// SkuSyncResponse 部署面 SKU 登记结果（GP-202）：payment_products 全量经
-// Courier 管理面 AdminSku 登记/改价到 teller 价格表；部分失败不影响其余。
+// SkuSyncResponse deploy-surface SKU registration result (GP-202): the full
+// payment_products set is registered / re-priced into teller via the Courier
+// admin surface AdminSku; partial failures do not affect the rest.
 type SkuSyncResponse struct {
 	GameId string        `json:"gameId"`
 	Items  []SkuSyncItem `json:"items"`
@@ -78,11 +83,14 @@ type SkuSyncResponse struct {
 	Failed int64         `json:"failed"`
 }
 
-// CreateOrderRequest 玩家下单：scope = path gameId；请求体仅 skuId + 可选
-// coupon_ids（服务端定价与券报价，payment.md 安全边界 1——客户端不下发
-// 可信金额）；env 缺省 prod。server_id/role_id 为充值目标（GP-201 区服目录；
-// 服务端校验区服归属与开放状态）。coupon_ids 为已领取券 id（GP-305）：
-// 服务端按券报价（门槛/折扣/叠加），金额一律本侧计算。
+// CreateOrderRequest player places an order: scope = path gameId; the request
+// body carries only skuId + optional coupon_ids (server-side pricing and
+// coupon quotes, payment.md security boundary 1—the client never sends trusted
+// amounts); env defaults to prod. server_id/role_id are the recharge target
+// (GP-201 server/role catalog; the server validates ownership and open state).
+// coupon_ids are claimed coupon ids (GP-305): the server quotes per coupon
+// (threshold/discount/stackability) and amounts are always computed on this
+// side.
 type CreateOrderRequest struct {
 	GameId    string  `path:"gameId"`
 	SkuId     string  `json:"sku_id"`
@@ -92,22 +100,24 @@ type CreateOrderRequest struct {
 	Env       string  `json:"env,optional"`
 }
 
-// OrderQueryRequest 玩家订单查询：scope = path gameId。
+// OrderQueryRequest player order query: scope = path gameId.
 type OrderQueryRequest struct {
 	GameId  string `path:"gameId"`
 	OrderId string `path:"orderId"`
 	Env     string `json:"env,optional"`
 }
 
-// OrderListRequest 玩家我的订单列表：scope = path gameId（无 orderId）。
+// OrderListRequest player my-orders list: scope = path gameId (no orderId).
 type OrderListRequest struct {
 	GameId string `path:"gameId"`
 	Env    string `json:"env,optional"`
 }
 
-// OrderResponse 订单快照（Courier 只读投影 + 归属核验后原样透传）。
-// DiscountCents/PayAmountCents 为 GP-305 服务端券报价（折让与应付款项，
-// 信息面；Courier 实收仍为列表价，折让为本侧优惠承担账本）。
+// OrderResponse order snapshot (Courier read-only projection + ownership
+// verification passed through verbatim). DiscountCents/PayAmountCents are the
+// GP-305 server-side coupon quotes (discount and payable amount, informational;
+// Courier still collects the list price, and the discount is this side's
+// concession ledger).
 type OrderResponse struct {
 	Order          Order           `json:"order"`
 	DiscountCents  int64           `json:"discount_cents,omitempty"`
@@ -115,31 +125,33 @@ type OrderResponse struct {
 	Coupons        []CouponApplied `json:"coupons,omitempty"`
 }
 
-// CouponApplied 订单实际应用的券（报价快照）。
+// CouponApplied coupons actually applied to the order (quote snapshot).
 type CouponApplied struct {
 	CouponId      int64  `json:"coupon_id"`
 	Code          string `json:"code"`
 	DiscountCents int64  `json:"discount_cents"`
 }
 
-// CallbackRequest 渠道回调：S2S，签名经 X-Payment-Signature（原生渠道验签接缝）。
+// CallbackRequest channel callback: S2S, signature via X-Payment-Signature
+// (native channel signature seam).
 type CallbackRequest struct {
 	OrderId string `json:"orderId"`
 	PaidAt  string `json:"paidAt"`
 }
 
-// GamePathRequest path gameId（scope 载体）。
+// GamePathRequest path gameId (scope carrier).
 type GamePathRequest struct {
 	GameId string `path:"gameId"`
 }
 
-// ChannelPathRequest path channel（渠道适配名：sandbox / real）。
+// ChannelPathRequest path channel (channel adapter name: sandbox / real).
 type ChannelPathRequest struct {
 	Channel string `path:"channel"`
 }
 
-// SetDeliveryEndpointRequest 配置游戏服发货接口（GP-203；管理面）。secret 为
-// 本平台对游戏服签名发货请求的 HMAC 密钥（X-Game-Delivery-Signature）。
+// SetDeliveryEndpointRequest configures the game-server delivery endpoint
+// (GP-203; admin surface). secret is the HMAC key this service signs
+// game-server delivery requests with (X-Game-Delivery-Signature).
 type SetDeliveryEndpointRequest struct {
 	GameId   string `path:"gameId"`
 	Endpoint string `json:"endpoint"`
@@ -147,12 +159,13 @@ type SetDeliveryEndpointRequest struct {
 	Enabled  *bool  `json:"enabled,optional"`
 }
 
-// DeliveryEndpointPathRequest path gameId。
+// DeliveryEndpointPathRequest path gameId.
 type DeliveryEndpointPathRequest struct {
 	GameId string `path:"gameId"`
 }
 
-// DeliveryEndpointView 发货接口配置视图（密钥只回是否已设置，不下发明文）。
+// DeliveryEndpointView delivery endpoint config view (the key only reports
+// whether it is set, never the plaintext).
 type DeliveryEndpointView struct {
 	GameId    string `json:"game_id"`
 	Endpoint  string `json:"endpoint"`
@@ -165,25 +178,26 @@ type DeliveryEndpointResponse struct {
 	Endpoint DeliveryEndpointView `json:"endpoint"`
 }
 
-// DeliveryListRequest 管理面投递列表筛选（query 可选）。
+// DeliveryListRequest admin delivery list filter (query optional).
 type DeliveryListRequest struct {
 	GameId string `form:"game_id,optional"`
 	Status string `form:"status,optional"`
 }
 
-// DeliveryOrderPathRequest path orderId（发货账本键）。
+// DeliveryOrderPathRequest path orderId (delivery ledger key).
 type DeliveryOrderPathRequest struct {
 	OrderId string `path:"orderId"`
 }
 
-// BackfillTargetRequest 补单回填充值目标（区服/角色）。
+// BackfillTargetRequest backfill target value for an order (server/role).
 type BackfillTargetRequest struct {
 	OrderId  string `path:"orderId"`
 	ServerId int64  `json:"server_id"`
 	RoleId   string `json:"role_id,optional"`
 }
 
-// DeliveryOrderView 发货账本视图（投递执行事实，非订单状态机）。
+// DeliveryOrderView delivery ledger view (delivery execution facts, not an
+// order state machine).
 type DeliveryOrderView struct {
 	OrderId     string `json:"order_id"`
 	GameId      string `json:"game_id"`
@@ -208,13 +222,15 @@ type DeliveryListResponse struct {
 	Items []DeliveryOrderView `json:"items"`
 }
 
-// OrderListResponse 玩家我的订单列表（Courier 只读投影，updatedAt 降序）。
+// OrderListResponse player my-orders list (Courier read-only projection,
+// updatedAt descending).
 type OrderListResponse struct {
 	Items      []Order `json:"items"`
 	NextCursor string  `json:"next_cursor"`
 }
 
-// AdminOrderQueryRequest 运营订单检索（投影事实副本；filter 可选）。
+// AdminOrderQueryRequest operations order lookup (projection fact copy; filters
+// optional).
 type AdminOrderQueryRequest struct {
 	GameId    string `form:"game_id,optional"`
 	Status    string `form:"status,optional"`
@@ -223,7 +239,8 @@ type AdminOrderQueryRequest struct {
 	Offset    int64  `form:"offset,optional"`
 }
 
-// OrderProjectionView 订单事实副本视图（状态= Courier 上报值）。
+// OrderProjectionView order fact copy view (state = value reported by
+// Courier).
 type OrderProjectionView struct {
 	OrderId     string `json:"order_id"`
 	GameId      string `json:"game_id"`
@@ -233,7 +250,8 @@ type OrderProjectionView struct {
 	ProductId   string `json:"product_id"`
 	Form        string `json:"form"`
 	AmountCents int64  `json:"amount_cents"`
-	// BaseQuantity 基础购买量（下单时从服务端商品配置固化）
+	// BaseQuantity base purchase quantity (fixed from the server-side product
+	// config at order time)
 	BaseQuantity int64  `json:"base_quantity"`
 	Currency     string `json:"currency"`
 	Status       string `json:"status"`
@@ -247,15 +265,16 @@ type AdminOrderListResponse struct {
 	Items []OrderProjectionView `json:"items"`
 }
 
-// OrderPathRequest path orderId（投影/退款操作键）。
+// OrderPathRequest path orderId (projection/refund operation key).
 type OrderPathRequest struct {
 	OrderId string `path:"orderId"`
 }
 
-// CreateRefundRequest 退款/冲正意图登记（管理适配；amount 缺省 = 订单全额）。
+// CreateRefundRequest refund/reversal intent registration (admin adapter;
+// amount defaults to the order's full amount).
 type CreateRefundRequest struct {
 	OrderId     string `path:"orderId"`
-	Action      string `json:"action,optional"` // REFUND（缺省）/ CORRECTION
+	Action      string `json:"action,optional"` // REFUND (default) / CORRECTION
 	AmountCents int64  `json:"amount_cents,optional"`
 	Reason      string `json:"reason"`
 }
@@ -275,9 +294,11 @@ type RefundView struct {
 
 type RefundResponse struct {
 	Refund RefundView `json:"refund"`
-	// Execution 退款执行态（GP-204 执行器）：pending=未接线或瞬态失败留 PENDING
-	// 重试；executed=Courier 管理面接受登记；rejected=Courier 确定性拒绝。绝不
-	// 伪造执行成功——未接线/失败保持 pending，不谎报 executed。
+	// Execution refund execution state (GP-204 executor): pending = unwired or
+	// transient failure, retries stay PENDING; executed = Courier admin surface
+	// accepted the registration; rejected = Courier deterministically refused.
+	// Never fakes execution success—unwired/failed stays pending, never reports
+	// executed.
 	Execution string `json:"execution"`
 }
 
@@ -285,21 +306,23 @@ type RefundListResponse struct {
 	Items []RefundView `json:"items"`
 }
 
-// CourierRedeliverResponse 断单对账重发结果（GP-204 管理适配，courier 管理面
-// 同步执行）：redelivered 如实报告——courier 停 PAID（已付未发）时重发 Deliver
-// 钩子并置 DELIVERED，否则留 PAID 不二次发货；courier_status 为 courier 侧订单
-// 状态快照（投影可能滞后，以 courier 权威为准）。
+// CourierRedeliverResponse broken-order reconciliation redelivery result
+// (GP-204 admin adapter, executed synchronously by the Courier admin surface):
+// redelivered reports truthfully—when Courier stops at PAID (paid but not
+// delivered) it re-delivers the Deliver hook and sets DELIVERED, otherwise it
+// stays PAID with no second delivery; courier_status is a snapshot of the
+// Courier-side order state (the projection may lag; Courier is authoritative).
 type CourierRedeliverResponse struct {
 	Redelivered   bool   `json:"redelivered"`
 	CourierStatus string `json:"courier_status"`
 }
 
-// RefundListRequest 退款意图列表（status 可选筛）。
+// RefundListRequest refund intent list (status optional filter).
 type RefundListRequest struct {
 	Status string `form:"status,optional"`
 }
 
-// AuditListRequest 审计列表（orderId 可选筛）。
+// AuditListRequest audit list (orderId optional filter).
 type AuditListRequest struct {
 	OrderId string `form:"order_id,optional"`
 }
@@ -319,10 +342,11 @@ type AuditListResponse struct {
 	Items []AuditView `json:"items"`
 }
 
-// ---- GP-205 厂商对账单 ----
+// ---- GP-205 vendor statements ----
 
-// GenerateStatementRequest 生成对账单（一厂商+一商户+一周期；split_rate_bp
-// 为合同分成比例基点，如 7000 = 70%）。
+// GenerateStatementRequest generate a statement (one vendor + one merchant +
+// one period; split_rate_bp is the contract split-rate basis points, e.g.
+// 7000 = 70%).
 type GenerateStatementRequest struct {
 	Vendor      string `json:"vendor"`
 	PartnerId   int64  `json:"partner_id"`
@@ -346,7 +370,8 @@ type UpdateSettlementRequest struct {
 	Settlement int64 `json:"settlement"`
 }
 
-// StatementView 对账单快照（实付/优惠承担/退款冲减/分成基数与金额/差异）。
+// StatementView statement snapshot (paid total / concession / refund offset /
+// split base and amount / difference).
 type StatementView struct {
 	Id            int64  `json:"id"`
 	Vendor        string `json:"vendor"`
@@ -365,8 +390,9 @@ type StatementView struct {
 	Status        string `json:"status"`
 	ConfirmedBy   int64  `json:"confirmed_by"`
 	ConfirmedAt   string `json:"confirmed_at"`
-	// DisputeBy/DisputeAt/DisputeReason 结算差异异议（GP-404）：非零/非空表示
-	// 合作方对该周期差异提出过异议，待运营复核。
+	// DisputeBy/DisputeAt/DisputeReason settlement difference dispute (GP-404):
+	// non-zero/non-empty means the partner filed a dispute over this period's
+	// difference, awaiting operations review.
 	DisputeBy     int64  `json:"dispute_by"`
 	DisputeAt     string `json:"dispute_at"`
 	DisputeReason string `json:"dispute_reason"`
@@ -383,8 +409,9 @@ type StatementListResponse struct {
 	Items []StatementView `json:"items"`
 }
 
-// StatementDisputeRoundView 异议轮次留痕（GP-404 版本化时间线）：主表
-// dispute_reason 覆盖式只留最新一轮，本视图按轮次回溯全部异议与复核人。
+// StatementDisputeRoundView dispute round trail (GP-404 versioned timeline):
+// the main table's dispute_reason is overwriting and keeps only the latest
+// round; this view traces back every dispute and reviewer per round.
 type StatementDisputeRoundView struct {
 	Id            int64  `json:"id"`
 	StatementId   int64  `json:"statement_id"`
@@ -397,37 +424,42 @@ type StatementDisputeRoundView struct {
 	ResolvedAt    string `json:"resolved_at"`
 }
 
-// StatementDisputeRoundsResponse 异议轮次时间线（管理面查询）。
+// StatementDisputeRoundsResponse dispute round timeline (admin query).
 type StatementDisputeRoundsResponse struct {
 	StatementId int64                       `json:"statement_id"`
 	Status      string                      `json:"status"`
 	Items       []StatementDisputeRoundView `json:"items"`
 }
 
-// ---- GP-404 合作方自助账单确认 / 结算差异 ----
+// ---- GP-404 partner self-service statement confirmation / settlement
+// differences ----
 
-// DisputeStatementRequest 合作方对差异提异议（异议理由必填，留痕）。
+// DisputeStatementRequest partner files a dispute over a difference (dispute
+// reason required, audited).
 type DisputeStatementRequest struct {
 	Id     int64  `path:"id"`
 	Reason string `json:"reason"`
 }
 
-// PartnerStatementListRequest 合作方自助账单列表（只读本人名下单据）。
+// PartnerStatementListRequest partner self-service statement list (read-only,
+// own statements only).
 type PartnerStatementListRequest struct {
 	Vendor string `form:"vendor,optional"`
 	Status string `form:"status,optional"`
 }
 
-// ---- GP-305 优惠券 ----
+// ---- GP-305 coupons ----
 
-// CouponConfig 优惠券定义（服务端配置域）。discount_type=fixed（discount_value
-// 直减分）/ percent_bp（discount_value=基点，10000=100%）；threshold_cents
-// 为使用门槛（list ≥ threshold）；stackable=true 可与其他可叠券合并。
+// CouponConfig coupon definition (server-side config domain).
+// discount_type=fixed (discount_value is a direct deduction in cents) /
+// percent_bp (discount_value is basis points, 10000=100%); threshold_cents is
+// the usage threshold (list >= threshold); stackable=true allows merging with
+// other stackable coupons.
 type CouponConfig struct {
 	Code           string `json:"code"`
 	Name           string `json:"name"`
 	GameId         string `json:"game_id"`
-	SkuId          string `json:"sku_id,optional"` // 空 = 全部 sku
+	SkuId          string `json:"sku_id,optional"` // empty = all skus
 	ThresholdCents int64  `json:"threshold_cents,optional"`
 	DiscountType   string `json:"discount_type"`
 	DiscountValue  int64  `json:"discount_value"`
@@ -484,7 +516,8 @@ type CouponListResponse struct {
 	Items []CouponView `json:"items"`
 }
 
-// ClaimCouponRequest 玩家领取（coupon_id 路径；request_id 幂等键）。
+// ClaimCouponRequest player claims (coupon_id path; request_id idempotency
+// key).
 type ClaimCouponRequest struct {
 	Id        int64  `path:"id"`
 	RequestId string `json:"request_id"`

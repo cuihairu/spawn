@@ -1,9 +1,12 @@
 package model
 
-// GP-203 发货账本：teller Deliver 钩子（进程内注入）的落地面。订单状态机
-// 仍归 Courier teller（不复制 CREATED/PAID/DELIVERED），本表只记发货执行
-// 事实：充值目标（区服/角色）+ 按订单幂等的投递状态。
-// 幂等锚点 = order_id 唯一（payment.md v1.1 安全边界 3：同订单不二次发货）。
+// GP-203 delivery ledger: the landing surface for the teller Deliver hook
+// (injected in-process). The order state machine still belongs to the Courier
+// teller (CREATED/PAID/DELIVERED are not duplicated); this table only records
+// delivery execution facts: the recharge target (server/role) plus the
+// per-order idempotent delivery status.
+// Idempotency anchor = order_id unique (payment.md v1.1 security boundary 3:
+// the same order is never delivered twice).
 
 import (
 	"database/sql"
@@ -12,8 +15,9 @@ import (
 	"strings"
 )
 
-// 发货执行状态（非订单状态机）：pending 待投递 / delivered 已投递 /
-// failed 投递失败（可补单，定时恢复重投）。
+// Delivery execution statuses (not the order state machine): pending = awaiting
+// delivery / delivered = delivered / failed = delivery failed (repairable;
+// scheduled recovery re-delivers).
 const (
 	DeliveryStatusPending   = "pending"
 	DeliveryStatusDelivered = "delivered"
@@ -26,7 +30,8 @@ var (
 	ErrDeliveryEndpointNotFound = errors.New("delivery endpoint not configured")
 )
 
-// DeliveryOrder 发货账本行：订单 → 充值目标（区服/角色）+ 投递事实。
+// DeliveryOrder is a delivery ledger row: order → recharge target
+// (server/role) + delivery facts.
 type DeliveryOrder struct {
 	OrderId     string `json:"order_id"`
 	GameId      string `json:"game_id"`
@@ -47,7 +52,8 @@ type DeliveryOrder struct {
 	UpdatedAt   string `json:"updated_at"`
 }
 
-// DeliveryEndpoint 游戏服发货接口配置（每游戏一条；管理面维护）。
+// DeliveryEndpoint is the game-server delivery endpoint configuration (one
+// per game; maintained on the admin surface).
 type DeliveryEndpoint struct {
 	GameId    string `json:"game_id"`
 	Endpoint  string `json:"endpoint"`
@@ -64,7 +70,7 @@ func scanDeliveryOrder(o *DeliveryOrder) []any {
 		&o.LastError, &o.NextRetryAt, &o.DeliveredAt, &o.CreatedAt, &o.UpdatedAt}
 }
 
-// DeliveryModel 发货账本数据访问。
+// DeliveryModel is the delivery ledger data access.
 type DeliveryModel struct {
 	db *sql.DB
 }
@@ -136,14 +142,15 @@ func (m *DeliveryModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建发货账本表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create delivery ledger tables (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
 	return nil
 }
 
-// CreateTarget 建账本行（下单时落充值目标；同 order_id 视为幂等命中）。
+// CreateTarget creates a ledger row (the recharge target is recorded at order
+// placement; the same order_id counts as an idempotent hit).
 func (m *DeliveryModel) CreateTarget(o *DeliveryOrder) error {
 	now := nowUTC()
 	if o.Status == "" {
@@ -181,7 +188,8 @@ func (m *DeliveryModel) Get(orderId string) (*DeliveryOrder, error) {
 	return &o, nil
 }
 
-// SetTarget 补单面：回填充值目标（已发货订单由 logic 层守卫拒绝）。
+// SetTarget is the repair surface: backfills the recharge target
+// (already-delivered orders are rejected by the logic-layer guard).
 func (m *DeliveryModel) SetTarget(orderId string, serverId int64, roleId string) error {
 	_, err := m.db.Exec(
 		`UPDATE delivery_orders SET server_id = ?, role_id = ?, status = ?, updated_at = ? WHERE order_id = ?`,
@@ -199,8 +207,9 @@ func (m *DeliveryModel) MarkDelivered(orderId string) error {
 	return err
 }
 
-// MarkFailed 记失败：attempts 累加，按指数退避定下次重投时间（断单停
-// PAID 可对账，本表只记投递事实）。
+// MarkFailed records a failure: attempts is incremented and the next retry
+// time is set by exponential backoff (orders stuck pre-PAID stay reconcilable;
+// this table only records delivery facts).
 func (m *DeliveryModel) MarkFailed(orderId, lastErr, nextRetryAt string) error {
 	_, err := m.db.Exec(
 		`UPDATE delivery_orders SET status = ?, attempts = attempts + 1, last_error = ?, next_retry_at = ?, updated_at = ? WHERE order_id = ?`,
@@ -209,7 +218,8 @@ func (m *DeliveryModel) MarkFailed(orderId, lastErr, nextRetryAt string) error {
 	return err
 }
 
-// ListRetry 到期待投递行（pending/failed，按 next_retry_at 升序，有界）。
+// ListRetry returns rows due for delivery (pending/failed, ordered by
+// next_retry_at ascending, bounded).
 func (m *DeliveryModel) ListRetry(now string, limit int) ([]*DeliveryOrder, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -232,7 +242,7 @@ func (m *DeliveryModel) ListRetry(now string, limit int) ([]*DeliveryOrder, erro
 	return out, rows.Err()
 }
 
-// ListByGame 管理面投递列表（gameId 空 = 全部；status 空 = 全部）。
+// ListByGame is the admin delivery list (empty gameId = all; empty status = all).
 func (m *DeliveryModel) ListByGame(gameId, status string, limit int) ([]*DeliveryOrder, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -264,11 +274,12 @@ func (m *DeliveryModel) ListByGame(gameId, status string, limit int) ([]*Deliver
 	return out, rows.Err()
 }
 
-// UpsertEndpoint 配置游戏服发货接口（每游戏一条）。
+// UpsertEndpoint configures a game-server delivery endpoint (one per game).
 func (m *DeliveryModel) UpsertEndpoint(e *DeliveryEndpoint) error {
 	now := nowUTC()
 	e.UpdatedAt = now
-	// SQLite 走 ON CONFLICT；MySQL 语法不同，先试 SQLite 再试 MySQL（与建表同款回退）
+	// SQLite uses ON CONFLICT; MySQL syntax differs, so try SQLite first then
+	// MySQL (same fallback as table creation)
 	if _, err := m.db.Exec(
 		`INSERT INTO game_delivery_endpoints (game_id, endpoint, secret, enabled, updated_at)
 		 VALUES (?, ?, ?, ?, ?)

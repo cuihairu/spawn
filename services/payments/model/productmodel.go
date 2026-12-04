@@ -1,8 +1,10 @@
 package model
 
-// GP-202 服务端商品配置（sku/price 表）：客户端下单只带 skuId，金额/币种
-// 一律取服务端价格（payment.md v1.1 安全边界 1）。商品归游戏与合作方
-// （商户归属），跨游戏/跨厂商越权在 logic 层校验。
+// GP-202 server-side product configuration (sku/price tables): order
+// placement sends only the skuId, and amount/currency always come from the
+// server-side price (payment.md v1.1 security boundary 1). Products belong
+// to a game and a partner (merchant attribution); cross-game/cross-vendor
+// overreach is checked in the logic layer.
 
 import (
 	"database/sql"
@@ -10,7 +12,8 @@ import (
 	"strings"
 )
 
-// 四形态（payment.md v1.1）：直购/账号钱包/游戏钱包/外接支付。
+// Four forms (payment.md v1.1): direct purchase / account wallet /
+// game wallet / external payment.
 const (
 	FormDirectPurchase = "DIRECT_PURCHASE"
 	FormAccountWallet  = "ACCOUNT_WALLET"
@@ -23,18 +26,20 @@ var (
 	ErrProductExists   = errors.New("product id already exists")
 )
 
-// Product 服务端商品配置（价格表条目投影 + 商户归属）。
+// Product is the server-side product configuration (price table entry
+// projection + merchant attribution).
 type Product struct {
-	Id          string `json:"id"`         // 接入方定义 SKU 标识（服务端主键）
-	ProductId   string `json:"product_id"` // 发货目标（道具/货币包 ID）
-	Form        string `json:"form"`       // 四形态之一
+	Id          string `json:"id"`         // integrator-defined SKU identifier (server-side primary key)
+	ProductId   string `json:"product_id"` // delivery target (item/currency pack ID)
+	Form        string `json:"form"`       // one of the four forms
 	AmountCents int64  `json:"amount_cents"`
-	// BaseQuantity 基础购买内容数量（如 100 游戏币；GP-302 倍率赠送的
-	// 基础量，服务端配置随订单事实固化，非客户端上报）
+	// BaseQuantity is the base purchased content quantity (e.g. 100 game
+	// coins; the base amount GP-302 multiplies for bonuses, fixed from
+	// server-side configuration with the order facts, not client-reported).
 	BaseQuantity int64  `json:"base_quantity"`
-	Currency     string `json:"currency"`   // ISO 4217，如 CNY
-	GameId       string `json:"game_id"`    // 所属游戏（scope）
-	PartnerId    int64  `json:"partner_id"` // 商户（合作方）归属
+	Currency     string `json:"currency"`   // ISO 4217, e.g. CNY
+	GameId       string `json:"game_id"`    // owning game (scope)
+	PartnerId    int64  `json:"partner_id"` // merchant (partner) attribution
 	Enabled      bool   `json:"enabled"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
@@ -82,7 +87,7 @@ func (m *ProductModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建商品表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create product table (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
@@ -120,7 +125,8 @@ func (m *ProductModel) Get(id string) (*Product, error) {
 	return &p, nil
 }
 
-// ListByGame 列某游戏商品（含 disabled，管理面用）；公开侧用 enabledOnly。
+// ListByGame lists a game's products (including disabled, for the admin
+// surface); the public side uses enabledOnly.
 func (m *ProductModel) ListByGame(gameID string, enabledOnly bool) ([]*Product, error) {
 	q := `SELECT ` + productColumns + ` FROM payment_products WHERE game_id = ?`
 	if enabledOnly {
@@ -154,7 +160,7 @@ func (m *ProductModel) SetEnabled(id string, enabled bool) (*Product, error) {
 	return m.Get(id)
 }
 
-// ProductModel 商品配置数据访问。
+// ProductModel is the product configuration data access.
 type ProductModel struct {
 	db *sql.DB
 }

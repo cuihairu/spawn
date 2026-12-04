@@ -9,15 +9,16 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JWTClaims JWT 载荷（与 user-service/game-catalog 一致；令牌由 user-service
-// 签发，本服务仅校验）。
+// JWTClaims is the JWT payload (kept consistent with
+// user-service/game-catalog). Tokens are issued by user-service;
+// this service only verifies them.
 type JWTClaims struct {
 	UserId   int64  `json:"user_id"`
 	Username string `json:"username"`
 	jwt.RegisteredClaims
 }
 
-// Auth JWT 校验工具
+// Auth is the JWT authentication utility.
 type Auth struct {
 	jwtSecret []byte
 }
@@ -46,18 +47,25 @@ func (a *Auth) ParseToken(tokenString string) (*JWTClaims, error) {
 	return claims, nil
 }
 
-// WellKnownDevJWTSecret 仓库内置演示密钥（源码可见）。用它签出的令牌可伪造
-// 任意用户：除本地开发外必须以 JWT_SECRET 覆盖，启动期命中此值大声告警。
+// WellKnownDevJWTSecret is the demo secret built into the repo (the default
+// in etc/*.yaml and docker-compose, visible in source). Tokens signed with it
+// can impersonate any user: outside local development it must be overridden
+// via the JWT_SECRET environment variable, and startup logs a loud warning
+// when this value is in effect (GP-004 production hardening).
 const WellKnownDevJWTSecret = "tappi-user-service-jwt-secret-key-2024"
 
-// WellKnownSandboxSecret 内置沙箱渠道 HMAC 密钥（源码可见）。仅限开发/沙箱
-// teller 回调；真实渠道不得使用，且不得以沙箱 HMAC 冒充支付机构验签。
+// WellKnownSandboxSecret is the sandbox channel HMAC secret built into the
+// repo (visible in source). Restricted to development/sandbox teller
+// callbacks: never use it for a real channel, and never pass it off as a
+// payment provider signature verification.
 const WellKnownSandboxSecret = "tappi-payments-sandbox-channel-secret-2026"
 
-// ValidateJWTSecret 启动期校验 JWT 密钥：空密钥直接拒绝。
+// ValidateJWTSecret validates the JWT secret at startup: an empty secret
+// (unconfigured) is rejected outright, avoiding silently issuing tokens that
+// anyone could recompute with an empty key.
 func ValidateJWTSecret(secret string) error {
 	if strings.TrimSpace(secret) == "" {
-		return errors.New("JWT 密钥未配置：环境变量 JWT_SECRET")
+		return errors.New("JWT secret not configured: an explicit secret is required to issue/verify tokens (environment variable JWT_SECRET)")
 	}
 	return nil
 }

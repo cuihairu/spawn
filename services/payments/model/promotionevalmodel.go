@@ -1,9 +1,11 @@
 package model
 
-// GP-302 活动奖励评估队列：订单 PAID 后入队（order_id 唯一），分发器
-// 推送 promotions /internal/reward-evaluations（HMAC 签名 S2S）。at-least-
-// once + 消费端幂等（promotions 按 (order_id, activity_id) 唯一去重），
-// 失败指数退避重投（与发货账本恢复同款，进程重启续扫）。
+// GP-302 activity reward evaluation queue: enqueued after an order is PAID
+// (order_id unique); the dispatcher pushes to promotions
+// /internal/reward-evaluations (HMAC-signed S2S). At-least-once + consumer
+// idempotency (promotions dedups uniquely by (order_id, activity_id));
+// failures redeliver with exponential backoff (same as delivery ledger
+// recovery; scanning resumes after a process restart).
 
 import (
 	"database/sql"
@@ -11,17 +13,17 @@ import (
 	"strings"
 )
 
-// 评估队列状态。
+// Evaluation queue statuses.
 const (
 	EvalStatusPending = "pending"
 	EvalStatusDone    = "done"
 	EvalStatusFailed  = "failed"
 )
 
-// ErrEvalNotFound 队列行不存在。
+// ErrEvalNotFound means the queue row does not exist.
 var ErrEvalNotFound = errors.New("promotion evaluation not found")
 
-// PromotionEval 评估队列行（payload 为订单事实 JSON 快照）。
+// PromotionEval is an evaluation queue row (payload is the order fact JSON snapshot).
 type PromotionEval struct {
 	Id          int64  `json:"id"`
 	OrderId     string `json:"order_id"`
@@ -36,17 +38,18 @@ type PromotionEval struct {
 	UpdatedAt   string `json:"updated_at"`
 }
 
-// PromotionEvalModel 评估队列数据访问。
+// PromotionEvalModel is the evaluation queue data access.
 type PromotionEvalModel struct {
 	db *sql.DB
 }
 
-// NewPromotionEvalModel 构造。
+// NewPromotionEvalModel constructs the model.
 func NewPromotionEvalModel(db *sql.DB) *PromotionEvalModel {
 	return &PromotionEvalModel{db: db}
 }
 
-// CreateTables 建队列表（UNIQUE(order_id) = 单订单单评估事件）。
+// CreateTables creates the queue table (UNIQUE(order_id) = one evaluation
+// event per order).
 func (m *PromotionEvalModel) CreateTables() error {
 	tables := []struct{ sqlite, mysql string }{
 		{
@@ -83,14 +86,14 @@ func (m *PromotionEvalModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建奖励评估队列表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create promotion evaluation queue table (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
 	return nil
 }
 
-// Enqueue 入队（幂等：同订单已入队直接跳过）。
+// Enqueue enqueues a row (idempotent: an already-enqueued order is skipped).
 func (m *PromotionEvalModel) Enqueue(orderID, channel, payload string) error {
 	now := nowUTC()
 	_, err := m.db.Exec(
@@ -111,7 +114,8 @@ func (m *PromotionEvalModel) Enqueue(orderID, channel, payload string) error {
 	return err
 }
 
-// ListRetry 取到期待投行（pending/failed 且 next_retry_at ≤ now，有界）。
+// ListRetry returns rows due for delivery (pending/failed and next_retry_at <=
+// now, bounded).
 func (m *PromotionEvalModel) ListRetry(now string, limit int) ([]*PromotionEval, error) {
 	rows, err := m.db.Query(
 		`SELECT id, order_id, channel, payload, status, attempts, last_error, next_retry_at, done_at, created_at, updated_at
@@ -134,7 +138,7 @@ func (m *PromotionEvalModel) ListRetry(now string, limit int) ([]*PromotionEval,
 	return out, rows.Err()
 }
 
-// MarkDone 记投递成功。
+// MarkDone records a successful delivery.
 func (m *PromotionEvalModel) MarkDone(orderID string) error {
 	now := nowUTC()
 	_, err := m.db.Exec(
@@ -144,7 +148,8 @@ func (m *PromotionEvalModel) MarkDone(orderID string) error {
 	return err
 }
 
-// MarkFailed 记失败并定下次重试时间（指数退避，封顶 6 倍）。
+// MarkFailed records a failure and sets the next retry time (exponential
+// backoff, capped at 6x).
 func (m *PromotionEvalModel) MarkFailed(orderID string, attempts int, cause string, next string) error {
 	now := nowUTC()
 	_, err := m.db.Exec(

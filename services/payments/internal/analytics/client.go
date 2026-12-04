@@ -1,9 +1,11 @@
-// Package analytics 向 data-panel /internal/events 投递平台事实事件
-// （GP-402/F24：order_paid 支付成功、refund_requested 退款请求）。
-// 事件金额/订单一律取自订单投影（交易事实），客户端/外部渠道不可上报
-// 金额。fire-and-forget：失败先落本地 outbox（at-least-once），由 Relay
-// 定时重投；data-panel 侧 UNIQUE(event_id) 摄入幂等，重投不重复计事实。
-// 经营分析绝不阻塞支付主流程；BaseURL 未配置 = no-op。
+// Package analytics delivers platform fact events to data-panel /internal/events
+// (GP-402/F24: order_paid payment success, refund_requested refund request).
+// Event amounts/orders always come from the order projection (transaction
+// facts); clients/external channels must not report amounts. Fire-and-forget:
+// on failure the event first lands in the local outbox (at-least-once) and is
+// redelivered by a scheduled Relay; data-panel ingests idempotently via
+// UNIQUE(event_id), so redelivery never double-counts facts. Analytics never
+// blocks the payment main flow; an unconfigured BaseURL = no-op.
 package analytics
 
 import (
@@ -19,33 +21,35 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// 事件类型口径（与 data-panel platform_events 对齐）：
+// Event type taxonomy (aligned with data-panel platform_events):
 const (
 	EventOrderPaid       = "order_paid"
 	EventRefundRequested = "refund_requested"
 )
 
-// Event 单条事实事件（data-panel IngestAnalyticsReq.events 元素同构）。
+// Event is a single fact event (isomorphic to an element of data-panel IngestAnalyticsReq.events).
 type Event struct {
 	EventId     string `json:"event_id"`
 	EventType   string `json:"event_type"`
 	UserId      int64  `json:"user_id,optional"`
 	GameId      string `json:"game_id,optional"`
-	PartnerId   int64  `json:"partner_id,optional"` // GP-404 合作方归属（数据面板行级隔离）
+	PartnerId   int64  `json:"partner_id,optional"` // GP-404 partner attribution (data-panel row-level isolation)
 	ActivityId  int64  `json:"activity_id,optional"`
 	OrderId     string `json:"order_id,optional"`
 	AmountCents int64  `json:"amount_cents,optional"`
-	// Currency GP-402 币种（ISO 4217，如 CNY/USD）：跨境多币种 GMV 按此分桶，
-	// 空 = data-panel 侧按平台默认币种归并。
+	// Currency GP-402 currency (ISO 4217, e.g. CNY/USD): cross-border
+	// multi-currency GMV is bucketed by it; empty = merged by data-panel
+	// under the platform default currency.
 	Currency   string `json:"currency,optional"`
 	OccurredAt string `json:"occurred_at,optional"`
 }
 
-// Client 事实事件投递口（与 game-catalog notify.Publisher 同款契约：
-// 不向调用方返回错误）。
+// Client is the fact event delivery port (same contract as game-catalog
+// notify.Publisher: no error is returned to the caller).
 type Client interface {
 	Emit(e Event)
-	// Enabled 供触发路径跳过事实拼装（跨服务拉投影等昂贵操作）。
+	// Enabled lets trigger paths skip fact assembly (expensive operations
+	// such as cross-service projection reads).
 	Enabled() bool
 }
 
@@ -53,13 +57,15 @@ type client struct {
 	url    string
 	token  string
 	client *http.Client
-	// outbox 非空 = 投递失败先落 outbox 待 Relay 重投（本地补偿）
+	// outbox non-nil = failed deliveries land in the outbox first, awaiting Relay redelivery (local compensation)
 	outbox *model.AnalyticsOutboxModel
 }
 
-// NewClient 构建投递客户端；baseURL 空返回 no-op（数据面板未部署时零开销）。
-// outbox 非空时启用本地补偿：先落队列再同步首投，失败留 pending 由 Relay
-// 重投（节奏与退避在 Relay 侧，队列首行立即可扫）。
+// NewClient builds the delivery client; an empty baseURL returns a no-op (zero
+// overhead when the data panel is not deployed). A non-nil outbox enables local
+// compensation: the event is enqueued first, then a synchronous first delivery
+// is attempted; on failure it stays pending for Relay redelivery (cadence and
+// backoff live on the Relay side; the queue head is immediately scannable).
 func NewClient(baseURL, token string, timeoutMs int64, outbox *model.AnalyticsOutboxModel) Client {
 	if baseURL == "" {
 		return noop{}
@@ -72,9 +78,12 @@ func NewClient(baseURL, token string, timeoutMs int64, outbox *model.AnalyticsOu
 	}
 }
 
-// Emit 同步投递（3s 级超时）：先落 outbox（幂等，写失败仅记日志仍尝试直投），
-// 再同步首投；成功标记 delivered（Relay 不再重投），失败留 pending 待 Relay
-// 重投。同步是为了触发路径可验收（测试断言 data-panel 侧收到事实）。
+// Emit delivers synchronously (timeout on the order of 3s): the event first
+// lands in the outbox (idempotent; a write failure is only logged and a direct
+// delivery is still attempted), then the synchronous first delivery happens;
+// success marks it delivered (Relay no longer redelivers), failure leaves it
+// pending for Relay redelivery. The synchronous step exists so the trigger
+// path is verifiable (tests assert the fact was received on the data-panel side).
 func (c *client) Emit(e Event) {
 	body, err := json.Marshal(struct {
 		Events []Event `json:"events"`
@@ -99,7 +108,7 @@ func (c *client) Emit(e Event) {
 	}
 }
 
-// post 低层投递（2xx 视为受理；data-panel 摄入端按 event_id 幂等）。
+// post is the low-level delivery (2xx counts as accepted; the data-panel ingest side is idempotent by event_id).
 func (c *client) post(body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
@@ -129,8 +138,10 @@ type noop struct{}
 func (noop) Emit(Event)    {}
 func (noop) Enabled() bool { return false }
 
-// UserIDOf 平台账号字符串 → int64（投影 AccountId 为字符串形态；
-// 非数字账号（渠道直连账号等）返回 0，事件侧按匿名处理不参与留存）。
+// UserIDOf converts a platform account string to int64 (the projection's
+// AccountId is a string form; non-numeric accounts such as channel-direct
+// accounts return 0, and the event side treats them as anonymous so they do
+// not participate in retention).
 func UserIDOf(accountId string) int64 {
 	id, err := strconv.ParseInt(accountId, 10, 64)
 	if err != nil || id < 0 {

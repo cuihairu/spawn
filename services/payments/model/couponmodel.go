@@ -1,20 +1,27 @@
 package model
 
-// GP-305 优惠券域：定义（coupons 服务端配置，不信任客户端金额）、领取
-// （user_coupons，request_id 幂等 + per_user_limit）、核销关联
-// （coupon_order_links，订单↔券 优惠承担账本）。
+// GP-305 coupon domain: definition (coupons, server-side configuration;
+// client amounts are not trusted), claiming (user_coupons, request_id
+// idempotency + per_user_limit), and redemption links (coupon_order_links,
+// the order↔coupon discount-bearing ledger).
 //
-// 报价语义（兼容 Courier skuId 下单契约）：客户端下单仅提交 sku_id +
-// coupon_ids，金额一律服务端算——门槛（list ≥ threshold_cents）、折扣
-// （fixed 直减 / percent_bp 按基点向下取整，上限不超 list）、叠加（仅
-// stackable 可合并，非 stackable 单张）。Courier Frozen v1.1 下单仅 {skuId}
-// 只读，折后价不能下传给 Courier，故折扣记为本侧「优惠承担」账本
-// （coupon_order_links.discount_cents），供 GP-205 分成基数（split_base=
-// 实付-优惠-退款）冲减——Courier 侧实收仍为列表价，见 todo（实际到账
-// 折扣需 Courier 促销支持，Frozen 只读不可改）。
+// Quote semantics (compatible with the Courier skuId order contract): order
+// placement submits only sku_id + coupon_ids; amounts are always computed
+// server-side — threshold (list ≥ threshold_cents), discount (fixed direct
+// deduction / percent_bp floored by basis points, capped so it does not
+// exceed list), stacking (only stackable coupons combine; non-stackable
+// ones are single). The Courier Frozen v1.1 order API is read-only on
+// {skuId}, so the discounted price cannot be passed down to Courier; the
+// discount is therefore recorded in our own "discount-bearing" ledger
+// (coupon_order_links.discount_cents) to offset the GP-205 revenue-share
+// base (split_base = paid − discount − refunds) — what Courier actually
+// collects is still the list price; see todo (realizing the discount at
+// collection requires Courier promotion support, and Frozen is read-only
+// so it cannot change).
 //
-// 状态机：claimed（领取）→ locked（下单占位）→ used（PAID 核销）→
-// claimed（退款 EXECUTED 返还，券可复用、有效期仍按 coupon.end_at）。
+// State machine: claimed (claimed) → locked (order placement hold) →
+// used (redeemed on PAID) → claimed (returned on refund EXECUTED; the coupon
+// is reusable and validity still follows coupon.end_at).
 
 import (
 	"database/sql"
@@ -29,14 +36,14 @@ var (
 	ErrCouponStateConflict = errors.New("coupon state conflict")
 )
 
-// 券状态 / 折扣类型。
+// Coupon statuses / discount types.
 const (
 	CouponStatusDraft     = "draft"
 	CouponStatusPublished = "published"
 	CouponStatusDisabled  = "disabled"
 
-	CouponDiscountFixed     = "fixed"      // 直减（discount_value 分）
-	CouponDiscountPercentBp = "percent_bp" // 按基点（discount_value = bp，10000 = 100%）
+	CouponDiscountFixed     = "fixed"      // direct deduction (discount_value in cents)
+	CouponDiscountPercentBp = "percent_bp" // by basis points (discount_value = bp, 10000 = 100%)
 
 	UserCouponStatusClaimed = "claimed"
 	UserCouponStatusLocked  = "locked"
@@ -44,13 +51,13 @@ const (
 	UserCouponStatusExpired = "expired"
 )
 
-// Coupon 优惠券定义（服务端配置域）。
+// Coupon is the coupon definition (server-side configuration domain).
 type Coupon struct {
 	Id             int64  `json:"id"`
 	Code           string `json:"code"`
 	Name           string `json:"name"`
 	GameId         string `json:"game_id"`
-	SkuId          string `json:"sku_id"` // 空 = 全部 sku
+	SkuId          string `json:"sku_id"` // empty = all skus
 	ThresholdCents int64  `json:"threshold_cents"`
 	DiscountType   string `json:"discount_type"`
 	DiscountValue  int64  `json:"discount_value"`
@@ -65,7 +72,7 @@ type Coupon struct {
 	UpdatedAt      string `json:"updated_at"`
 }
 
-// UserCoupon 已领取券（账号维度）。
+// UserCoupon is a claimed coupon (per account).
 type UserCoupon struct {
 	Id            int64  `json:"id"`
 	CouponId      int64  `json:"coupon_id"`
@@ -78,7 +85,7 @@ type UserCoupon struct {
 	UsedAt        string `json:"used_at"`
 }
 
-// CouponOrderLink 订单↔券核销关联（优惠承担账本）。
+// CouponOrderLink is the order↔coupon redemption link (discount-bearing ledger).
 type CouponOrderLink struct {
 	Id            int64  `json:"id"`
 	OrderId       string `json:"order_id"`
@@ -89,7 +96,7 @@ type CouponOrderLink struct {
 	CreatedAt     string `json:"created_at"`
 }
 
-// CouponModel 优惠券域数据访问（三表共用同一 db）。
+// CouponModel is the coupon domain data access (three tables share one db).
 type CouponModel struct {
 	db *sql.DB
 }
@@ -198,18 +205,21 @@ func (m *CouponModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建优惠券表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create coupon tables (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
-	// locked_at（P0 修复）：锁券时间戳，超时释放扫描（locked 且下单后久未
-	// PAID 的券释放回 claimed）依赖它判到期。存量库补列（双方言，已存在即
-	// 跳过），老行无值保持 '' 不参与释放。
+	// locked_at (P0 fix): lock timestamp; the timeout release scan (releasing
+	// coupons that are locked and long unpaid after order placement back to
+	// claimed) relies on it to judge expiry. Backfills the column on existing
+	// databases (both dialects; skipped when it already exists), and old rows
+	// keep '' and do not participate in release.
 	return m.migrateCouponColumns()
 }
 
-// migrateCouponColumns 存量库补列（SQLite/MySQL 双方言；列已存在视为成功，
-// 与 community migratePostColumns 同款口径）。
+// migrateCouponColumns backfills the column on existing databases (SQLite/MySQL
+// both dialects; an already-existing column counts as success, same policy as
+// community migratePostColumns).
 func (m *CouponModel) migrateCouponColumns() error {
 	alterSQLite := `ALTER TABLE user_coupons ADD COLUMN locked_at VARCHAR(32) NOT NULL DEFAULT ''`
 	alterMySQL := `ALTER TABLE user_coupons ADD COLUMN locked_at VARCHAR(32) NOT NULL DEFAULT ''`
@@ -223,7 +233,7 @@ func (m *CouponModel) migrateCouponColumns() error {
 	}
 	msg := lastErr.Error()
 	if strings.Contains(msg, "duplicate column") || strings.Contains(msg, "exists") {
-		return nil // 已补过列
+		return nil // column already backfilled
 	}
 	return lastErr
 }
@@ -306,7 +316,7 @@ func (m *CouponModel) GetCouponByCode(code string) (*Coupon, error) {
 	return &c, nil
 }
 
-// ListCoupons 管理面列表（game_id/status 可筛，有界）。
+// ListCoupons lists for the admin surface (filterable by game_id/status, bounded).
 func (m *CouponModel) ListCoupons(gameID, status string, limit int) ([]*Coupon, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
@@ -337,9 +347,10 @@ func (m *CouponModel) ListCoupons(gameID, status string, limit int) ([]*Coupon, 
 	return out, rows.Err()
 }
 
-// ClaimCoupon 领取（幂等：同 (coupon_id,user_id,request_id) 返回既有）。
-// created=true 表示本次确实新插入（供调用方做限领计数）；false 为幂等重放
-// 返回既有行。
+// ClaimCoupon claims a coupon (idempotent: the same (coupon_id,user_id,
+// request_id) returns the existing row). created=true means this call
+// actually inserted a new row (for the caller's claim-limit counting);
+// false is an idempotent replay returning the existing row.
 func (m *CouponModel) ClaimCoupon(c *UserCoupon) (*UserCoupon, bool, error) {
 	c.ClaimedAt = nowUTC()
 	res, err := m.db.Exec(
@@ -381,8 +392,10 @@ func (m *CouponModel) GetUserCoupon(id int64) (*UserCoupon, error) {
 	return &u, nil
 }
 
-// GetClaimedUserCoupon 下单锁券取该用户在券下任一 claimed 实例（限领>1 时
-// 实例等价，任取其一）；查询按 user_id 收敛，他人持有的实例不可见。
+// GetClaimedUserCoupon fetches any claimed instance of this coupon for the
+// user when locking one for order placement (instances are equivalent when the
+// claim limit > 1, so any one works); the query converges on user_id, so
+// instances held by others are not visible.
 func (m *CouponModel) GetClaimedUserCoupon(couponID, userID int64) (*UserCoupon, error) {
 	var u UserCoupon
 	err := m.db.QueryRow(
@@ -411,18 +424,22 @@ func (m *CouponModel) GetUserCouponByRequest(couponID, userID int64, requestID s
 	return &u, nil
 }
 
-// CountUserCouponClaims 券持有实例全状态计数（领取/核销占用判定：有实例但
-// 无可锁（claimed）实例 → 409「已被占用或已使用」，零实例 → 400「未领取」）。
+// CountUserCouponClaims counts instances in all statuses (claim/redemption
+// occupancy check: instances exist but none is lockable (claimed) → 409 "already
+// occupied or used"; zero instances → 400 "not claimed").
 func (m *CouponModel) CountUserCouponClaims(couponID, userID int64) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(`SELECT COUNT(*) FROM user_coupons WHERE coupon_id=? AND user_id=?`, couponID, userID).Scan(&n)
 	return n, err
 }
 
-// CountUserCouponClaimed 仅计 claimed（已领未锁）实例。限领名额按本计数
-// 收口（P0 修复）：locked 是下单占位的瞬时态，不计入名额；超时释放后回到
-// claimed 仍受约束——锁券不新增持有，故 locked 永远 ≤ claimed，限额不会被
-// 下单动作绕过；把 locked 计入会放走「锁了不付」的额度占用。
+// CountUserCouponClaimed counts only claimed (claimed but not locked)
+// instances. The claim limit is enforced on this count (P0 fix): locked is
+// the transient state of an order placement hold and does not count against
+// the quota; after a timeout release returns it to claimed it is still
+// constrained — locking a coupon adds no new holdings, so locked is always
+// ≤ claimed and the quota cannot be bypassed by the order action; counting
+// locked would let "lock without paying" occupancy slip through.
 func (m *CouponModel) CountUserCouponClaimed(couponID, userID int64) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -437,8 +454,9 @@ func (m *CouponModel) CountCouponUsed(couponID int64) (int64, error) {
 	return n, err
 }
 
-// LockUserCoupon 下单占位：claimed → locked（并发安全：条件 UPDATE；落
-// locked_at 供超时释放扫描判到期）。
+// LockUserCoupon places the order-placement hold: claimed → locked
+// (concurrency safe: conditional UPDATE; locked_at is written for the timeout
+// release scan to judge expiry).
 func (m *CouponModel) LockUserCoupon(userCouponID int64, orderID string) error {
 	res, err := m.db.Exec(
 		`UPDATE user_coupons SET status=?, locked_order_id=?, locked_at=?, used_at='' WHERE id=? AND status=?`,
@@ -452,10 +470,13 @@ func (m *CouponModel) LockUserCoupon(userCouponID int64, orderID string) error {
 	return nil
 }
 
-// ReleaseExpiredLocked 超时释放（P0 修复）：locked_at 早于 olderThan 的锁券
-// 释放回 claimed（locked_order_id/locked_at 清空，幂等条件 UPDATE）。订单是否
-// 已付由调用方判：已付（PAID）不会被本方法命中——释放只针对久未支付的孤儿
-// 锁。返回释放的锁券数量与其订单号（审计用），供释放日志对账。
+// ReleaseExpiredLocked releases on timeout (P0 fix): locked coupons whose
+// locked_at is earlier than olderThan are released back to claimed
+// (locked_order_id/locked_at cleared, idempotent conditional UPDATE). Whether
+// the order is already paid is decided by the caller: paid (PAID) orders are
+// never hit by this method — release only targets orphan locks left unpaid for
+// a long time. Returns the number of released coupons and their order IDs (for
+// audit), so release logs can be reconciled.
 func (m *CouponModel) ReleaseExpiredLocked(olderThan string) (int, []string, error) {
 	rows, err := m.db.Query(
 		`SELECT id, locked_order_id FROM user_coupons WHERE status=? AND locked_at != '' AND locked_at < ?`,
@@ -498,7 +519,7 @@ func (m *CouponModel) ReleaseExpiredLocked(olderThan string) (int, []string, err
 	return released, orderIDs, nil
 }
 
-// UnlockUserCoupon 下单失败回滚：locked → claimed。
+// UnlockUserCoupon rolls back a failed order placement: locked → claimed.
 func (m *CouponModel) UnlockUserCoupon(userCouponID int64) error {
 	_, err := m.db.Exec(
 		`UPDATE user_coupons SET status=?, locked_order_id='' WHERE id=? AND status=?`,
@@ -506,7 +527,7 @@ func (m *CouponModel) UnlockUserCoupon(userCouponID int64) error {
 	return err
 }
 
-// MarkCouponUsedByOrder PAID 核销：locked → used（订单归属校验）。
+// MarkCouponUsedByOrder redeems on PAID: locked → used (order ownership verified).
 func (m *CouponModel) MarkCouponUsedByOrder(orderID string) error {
 	_, err := m.db.Exec(
 		`UPDATE user_coupons SET status=?, used_order_id=locked_order_id, used_at=? WHERE status=? AND locked_order_id=?`,
@@ -514,7 +535,7 @@ func (m *CouponModel) MarkCouponUsedByOrder(orderID string) error {
 	return err
 }
 
-// ReturnCouponsByOrder 退款返还：used/locked → claimed（券可复用）。
+// ReturnCouponsByOrder returns coupons on refund: used/locked → claimed (reusable).
 func (m *CouponModel) ReturnCouponsByOrder(orderID string) error {
 	_, err := m.db.Exec(
 		`UPDATE user_coupons SET status=?, locked_order_id='', used_order_id='', used_at='' WHERE (status=? OR status=?) AND (locked_order_id=? OR used_order_id=?)`,
@@ -557,7 +578,7 @@ func (m *CouponModel) ListLinksByOrder(orderID string) ([]*CouponOrderLink, erro
 	return out, rows.Err()
 }
 
-// ListUserCoupons 我的券（status 可筛，有界 100）。
+// ListUserCoupons lists a user's coupons (filterable by status, bounded at 100).
 func (m *CouponModel) ListUserCoupons(userID int64, status string, limit int) ([]*UserCoupon, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100

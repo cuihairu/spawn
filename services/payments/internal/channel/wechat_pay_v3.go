@@ -1,15 +1,20 @@
 package channel
 
-// WeChat Pay v3 回调原生验签（GP-202）。
+// WeChat Pay v3 callback native signature verification (GP-202).
 //
-// 微信 v3 通知签名规则（公开文档）：
-//   - 签名串 = "timestamp\nnonce\nbody\n"（body 为原始请求体字节）
-//   - 验签用**平台证书**（Wechatpay-Serial 头选择对应证书），RSA-PKCS1v15 + SHA-256
-//   - 签名、时间戳、随机串、证书序列号分别经 Wechatpay-Signature / -Timestamp /
-//     -Nonce / -Serial 请求头传递
+// WeChat Pay v3 notification signature rules (public docs):
+//   - signature message = "timestamp\nnonce\nbody\n" (body is the raw request
+//     body bytes)
+//   - verification uses the **platform certificate** (the Wechatpay-Serial
+//     header selects the certificate), RSA-PKCS1v15 + SHA-256
+//   - signature, timestamp, nonce and certificate serial travel in the
+//     Wechatpay-Signature / -Timestamp / -Nonce / -Serial request headers
 //
-// 平台证书是渠道公开下发材料（无商户私钥），故本适配器凭据无关；证书为空
-// 视为渠道未接入（验签恒失败 → 501），绝不回退沙箱 HMAC（payment.md 安全边界 2）。
+// The platform certificate is publicly distributed channel material (no
+// merchant private key), so this adapter is credential-free; an empty
+// certificate means the channel is not wired up (verification always fails →
+// 501) and we never fall back to the sandbox HMAC (payment.md security
+// boundary 2).
 
 import (
 	"encoding/base64"
@@ -18,15 +23,17 @@ import (
 	"strings"
 )
 
-// WechatPayV3Name 微信 v3 渠道名（callback/:channel 路径值）。
+// WechatPayV3Name WeChat Pay v3 channel name (callback/:channel path value).
 const WechatPayV3Name = "wechat-pay-v3"
 
-// WechatPayV3 微信支付 v3 通知验签适配器。
+// WechatPayV3 WeChat Pay v3 notification signature verification adapter.
 type WechatPayV3 struct {
-	// PlatformCertPEM 微信平台证书 PEM（CERTIFICATE 载体）。空 = 未接入。
+	// PlatformCertPEM WeChat Pay platform certificate PEM (CERTIFICATE
+	// container). Empty = not wired up.
 	PlatformCertPEM string
-	// CertsBySerial 可选的按证书序列号（Wechatpay-Serial）多证书表；非空时
-	// 优先按 Serial 选择，缺失该序列号则验签失败（证书轮换场景）。
+	// CertsBySerial optional multi-certificate table keyed by certificate serial
+	// (Wechatpay-Serial); when non-empty the serial selects the certificate
+	// first, and a missing serial fails verification (certificate rotation).
 	CertsBySerial map[string]string
 }
 

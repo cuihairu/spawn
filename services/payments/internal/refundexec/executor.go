@@ -1,17 +1,23 @@
 package refundexec
 
-// 退款执行器（GP-204 管理适配）：扫描 refund_requests 中 PENDING 意图 → 调
-// Courier 管理面退款端点（payment v1.2 /v1/payments/admin/orders/{id}/refund）
-// → 按结果映射 EXECUTED / REJECTED；瞬态失败留 PENDING 下轮重试。
+// Refund executor (GP-204 admin adapter): scans PENDING intents in
+// refund_requests → calls the Courier admin-plane refund endpoint (payment
+// v1.2 /v1/payments/admin/orders/{id}/refund) → maps the outcome to EXECUTED
+// / REJECTED; transient failures stay PENDING for retry next round.
 //
-// 与订单状态机正交（payment.md「管理面」）：Courier 只登记冲减事实、不改订单
-// status；EXECUTED/REJECTED 与金额冲减口径归本服务（接入方侧）。幂等由两侧
-// 各自 UNIQUE(order, action) 兜底：Courier 同动作重复登记返回既有，本侧状态
-// 转移条件 status='PENDING' 防并发覆盖已终态。
+// Orthogonal to the order state machine (payment.md "admin plane"): Courier
+// only registers the reversal fact and never changes the order status;
+// EXECUTED/REJECTED and the amount-reversal semantics belong to this service
+// (the integrator side). Idempotency is backed by UNIQUE(order, action) on
+// both sides: Courier returns the existing entry for a duplicate
+// registration, and this side's status transition condition status='PENDING'
+// prevents concurrent overwrites of a terminal state.
 //
-// 确定性 vs 瞬态：4xx 业务拒绝（订单不存在/未付款/金额超实付）置 REJECTED
-// 不再重试；401 凭证未配、5xx、网络失败按瞬态留 PENDING——凭证补配后下轮起
-// 执行，不因误配把退款永久拒绝。
+// Deterministic vs transient: 4xx business rejections (order not found /
+// unpaid / amount exceeds what was paid) set REJECTED with no more retries;
+// 401 with credentials unconfigured, 5xx and network failures are transient
+// and stay PENDING — once credentials are configured execution starts next
+// round, so a misconfiguration never permanently rejects a refund.
 
 import (
 	"context"
@@ -25,14 +31,15 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// 执行态（RefundResponse.Execution 取值；refund_requests.status 是持久态）。
+// Execution states (RefundResponse.Execution values; refund_requests.status
+// is the persistent state).
 const (
 	Executed = "executed"
 	Rejected = "rejected"
 	Pending  = "pending"
 )
 
-// Executor PENDING 退款 → Courier 管理面执行循环。
+// Executor PENDING refunds → Courier admin-plane execution loop.
 type Executor struct {
 	db         *model.OrderProjectionModel
 	courier    *courier.Client
@@ -42,10 +49,13 @@ type Executor struct {
 	interval   time.Duration
 }
 
-// NewExecutor 构造执行器；adminToken 空或任一依赖缺失 = 管理面未接线，返回
-// nil（调用方不启动、CreateRefund 留 pending——fail-closed 不伪造成功，
-// 凭证补配后重启即执行）。与 AnalyticsRelay/NotifyRelay nil=no-op 同约定。
-// couponDB 供 GP-305 退款返还（EXECUTED 后回退订单关联券），可空=返还 no-op。
+// NewExecutor builds the executor; an empty adminToken or any missing
+// dependency = the admin plane is not wired up, returns nil (the caller does
+// not start it and CreateRefund leaves pending — fail-closed, never fakes
+// success; once credentials are configured a restart picks up execution).
+// Same convention as AnalyticsRelay/NotifyRelay nil=no-op.
+// couponDB enables the GP-305 refund give-back (after EXECUTED the order's
+// coupons return to claimed); nil = the give-back is a no-op.
 func NewExecutor(db *model.OrderProjectionModel, c *courier.Client, scope *courierscope.Client, couponDB *model.CouponModel, adminToken string, interval time.Duration) *Executor {
 	if adminToken == "" || db == nil || c == nil || scope == nil {
 		return nil
@@ -56,9 +66,10 @@ func NewExecutor(db *model.OrderProjectionModel, c *courier.Client, scope *couri
 	return &Executor{db: db, courier: c, scope: scope, couponDB: couponDB, adminToken: adminToken, interval: interval}
 }
 
-// ExecuteOne 执行单条 PENDING 退款意图；返回执行态。瞬态失败留 PENDING，
-// 确定性拒绝置 REJECTED，接受登记置 EXECUTED。幂等：意图不存在/已终态 =
-// 无操作（返回现态）。
+// ExecuteOne executes one PENDING refund intent; returns the execution state.
+// Transient failure stays PENDING, deterministic rejection sets REJECTED,
+// accepted registration sets EXECUTED. Idempotent: a missing intent or an
+// already terminal state = no-op (returns the current state).
 func (e *Executor) ExecuteOne(orderId, action string) string {
 	if e == nil {
 		return Pending
@@ -72,19 +83,20 @@ func (e *Executor) ExecuteOne(orderId, action string) string {
 		return Pending
 	}
 	if rf.Status != model.RefundStatusPending {
-		return statusOf(rf.Status) // 已终态幂等
+		return statusOf(rf.Status) // terminal-state idempotency
 	}
-	// 退款额度的 Courier scope 按订单所属游戏解析（投影是事实副本，游戏归属
-	// 取这里；绝不把 spawn 游戏 id 当 Courier scope 发）。
+	// The refund's Courier scope resolves by the game the order belongs to (the
+	// projection is a fact copy, game ownership comes from here; never send the
+	// spawn game id as a Courier scope).
 	row, err := e.db.Get(orderId)
 	if err != nil {
 		logx.Errorf("refund exec order %s: %v", orderId, err)
-		return Pending // 投影暂不可读 → 留 PENDING 重试
+		return Pending // projection unreadable for now → stay PENDING for retry
 	}
 	sc, err := e.scope.Resolve(row.GameId)
 	if err != nil {
 		logx.Errorf("refund exec scope game=%s: %v", row.GameId, err)
-		return Pending // 未映射/adapter 不可达 → 瞬态，留 PENDING
+		return Pending // unmapped/adapter unreachable → transient, stay PENDING
 	}
 	if _, err := e.courier.AdminRefund(sc.CourierGameId, sc.Env, e.adminToken, orderId, action, rf.AmountCents, rf.Reason); err != nil {
 		if permanent(err) {
@@ -101,9 +113,11 @@ func (e *Executor) ExecuteOne(orderId, action string) string {
 	if err := e.db.MarkRefundExecuted(orderId, action); err != nil {
 		logx.Errorf("refund exec mark executed %s/%s: %v", orderId, action, err)
 	} else if e.couponDB != nil {
-		// GP-305 退款返还：EXECUTED 后把订单关联的 used/locked 券回退 claimed
-		//（幂等，同库单语句——MarkRefundExecuted 刚成功说明库可达，失败仅记
-		// 日志；与发货 MarkDelivered 回调同款 best-effort 口径）。
+		// GP-305 refund give-back: after EXECUTED the order's used/locked coupons
+		// return to claimed (idempotent, one statement on the same DB —
+		// MarkRefundExecuted just succeeded so the DB is reachable; on failure
+		// only log; same best-effort convention as the delivery MarkDelivered
+		// callback).
 		if err := e.couponDB.ReturnCouponsByOrder(orderId); err != nil {
 			logx.Errorf("refund exec return coupons order=%s: %v", orderId, err)
 		}
@@ -111,7 +125,8 @@ func (e *Executor) ExecuteOne(orderId, action string) string {
 	return Executed
 }
 
-// RunOnce 扫一轮 PENDING 意图并逐条执行；返回（尝试数, 接受数）。
+// RunOnce scans one round of PENDING intents and executes each; returns
+// (attempted, executed).
 func (e *Executor) RunOnce() (attempted, executed int) {
 	if e == nil {
 		return 0, 0
@@ -130,7 +145,8 @@ func (e *Executor) RunOnce() (attempted, executed int) {
 	return attempted, executed
 }
 
-// Run 周期执行循环，ctx 取消即退出（进程信号面，与发货恢复共用）。
+// Run periodic execution loop; exits when ctx is cancelled (process signal
+// face, shared with delivery recovery).
 func (e *Executor) Run(ctx context.Context) {
 	if e == nil {
 		return
@@ -149,10 +165,13 @@ func (e *Executor) Run(ctx context.Context) {
 	}
 }
 
-// permanent 判断 Courier 管理面退款端点的**确定性**拒绝（重试无益）：
-// COMMON_INVALID_ARGUMENT（400 金额口径）/ PAYMENT_ORDER_NOT_FOUND（404）/
-// PAYMENT_ORDER_STATE（409 未付款）。其余（401 凭证未配、5xx、网络）按瞬态
-// 留 PENDING —— 401 属配置未就绪，补配后可执行，不因误配永久拒绝。
+// permanent reports the **deterministic** rejections of the Courier admin-plane
+// refund endpoint (retrying is futile): COMMON_INVALID_ARGUMENT (400 amount
+// semantics) / PAYMENT_ORDER_NOT_FOUND (404) / PAYMENT_ORDER_STATE (409
+// unpaid). Everything else (401 credentials unconfigured, 5xx, network) is
+// transient and stays PENDING — 401 means configuration is not ready yet and
+// execution can proceed once configured, so a misconfiguration never
+// permanently rejects.
 func permanent(err error) bool {
 	var ae *courier.APIError
 	if !errors.As(err, &ae) {
@@ -165,16 +184,18 @@ func permanent(err error) bool {
 	return false
 }
 
-// rejectNote 提取 Courier 拒绝原因（错误码 + 消息）落 note 留痕。
+// rejectNote extracts the Courier rejection reason (error code + message)
+// into the note for the audit trail.
 func rejectNote(err error) string {
 	var ae *courier.APIError
 	if errors.As(err, &ae) {
-		return "courier 拒绝: " + ae.Code + " " + ae.Message
+		return "courier rejected: " + ae.Code + " " + ae.Message
 	}
-	return "courier 拒绝: " + err.Error()
+	return "courier rejected: " + err.Error()
 }
 
-// statusOf 把持久态映射为执行态返回（已终态幂等回传现态）。
+// statusOf maps the persistent state to the execution state (terminal states
+// idempotently return the current state).
 func statusOf(status string) string {
 	switch status {
 	case model.RefundStatusExecuted:

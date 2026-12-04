@@ -1,10 +1,14 @@
 package notify
 
-// GP-404 业务通知定时重投（Relay）：扫描 notify_outbox 中到期的 pending 行
-// 重投 community。outbox 持久化在 SQLite/MySQL，进程重启后新实例继续扫
-// （重启恢复）；重投安全性由 community 侧 UNIQUE(user_id, actor_id, type,
-// target_id) 去重保证（已投用户 IGNORE，只补投缺失用户，不重复站内信）。
-// 指数退避（封顶 6 分钟），重试耗尽置 dropped 留痕；已终态行按保留窗口清理。
+// GP-404 periodic business notification redelivery (Relay): scan due pending
+// rows in notify_outbox and redeliver them to community. The outbox persists in
+// SQLite/MySQL, so after a process restart the new instance resumes scanning
+// (restart recovery); redelivery safety is guaranteed by the community-side
+// UNIQUE(user_id, actor_id, type, target_id) dedup (already-notified users are
+// IGNOREd, only missing users are backfilled, no duplicate inbox messages).
+// Exponential backoff (capped at 6 minutes); when retries are exhausted the row
+// is marked dropped for the record; terminal rows are pruned after the retention
+// window.
 
 import (
 	"context"
@@ -15,17 +19,17 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Relay outbox 重投循环。
+// Relay is the outbox redelivery loop.
 type Relay struct {
 	outbox      *model.NotifyOutboxModel
-	client      *client // 具体客户端（post 低层投递）；noop 时 NewRelay 返回 nil
+	client      *client // concrete client (post low-level delivery); NewRelay returns nil for noop
 	maxAttempts int
 	retention   time.Duration
 	interval    time.Duration
 }
 
-// NewRelay 构造重投循环；outbox 空或客户端非启用态（noop）返回 nil（调用方
-// 不启动扫描）。interval 为扫描周期。
+// NewRelay builds the redelivery loop; a nil outbox or a non-enabled client
+// (noop) returns nil (callers do not start scanning). interval is the scan period.
 func NewRelay(outbox *model.NotifyOutboxModel, c Client, interval time.Duration, maxAttempts int, retention time.Duration) *Relay {
 	cc, ok := c.(*client)
 	if !ok || outbox == nil {
@@ -43,7 +47,8 @@ func NewRelay(outbox *model.NotifyOutboxModel, c Client, interval time.Duration,
 	return &Relay{outbox: outbox, client: cc, maxAttempts: maxAttempts, retention: retention, interval: interval}
 }
 
-// RelayOnce 扫一轮到期 pending 行并逐条重投；返回 (尝试数, 成功数)。
+// RelayOnce scans one round of due pending rows and redelivers each one;
+// returns (attempted, delivered).
 func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	if r == nil || r.outbox == nil {
 		return 0, 0
@@ -82,7 +87,8 @@ func (r *Relay) RelayOnce(ctx context.Context) (attempted, delivered int) {
 	return attempted, delivered
 }
 
-// Run 周期重投循环，ctx 取消即退出（进程信号面）；每轮顺带清理已终态行。
+// Run is the periodic redelivery loop; it exits when ctx is cancelled (process
+// signal surface); each round also prunes terminal rows.
 func (r *Relay) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()

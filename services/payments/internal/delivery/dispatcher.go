@@ -1,14 +1,18 @@
 package delivery
 
-// GP-203 发货接缝：Courier teller 的 Deliver 是进程内 Go 钩子（冻结仓网关
-// 未接线 = nil Deliver 沙箱成功），生产接线（Courier 提案 / GP-005 联合
-// 沙箱）经签名 webhook 打到本分发器。指令形状对齐 teller.Delivery
-// （OrderID/AccountID/SkuID/ProductID/Form/AmountCents/Currency）。
+// GP-203 delivery seam: the Courier teller Deliver is an in-process Go hook
+// (frozen-repo gateway not wired = nil Deliver, sandbox success); production
+// wiring (Courier proposal / GP-005 joint sandbox) hits this dispatcher via a
+// signed webhook. The instruction shape matches teller.Delivery
+// (OrderID/AccountID/SkuID/ProductID/Form/AmountCents/Currency).
 //
-// 幂等（payment.md v1.1 安全边界 3）：order_id 唯一账本，已投递直接成功，
-// 同订单不二次发货；游戏服侧按契约同样按订单幂等（互为兜底）。
-// 失败：账本记 failed 供补单/定时恢复重投；订单在 teller 停 PAID 可对账，
-// 本服务不复制订单状态机。
+// Idempotency (payment.md v1.1 security boundary 3): an order_id-unique
+// ledger; an already-delivered order returns success directly and is never
+// delivered twice; the game server is equally order-idempotent per the
+// contract (they back each other up). Failure: the ledger records failed for
+// make-up delivery/scheduled recovery redelivery; the order stays PAID in
+// teller for reconciliation, and this service does not copy the order state
+// machine.
 
 import (
 	"bytes"
@@ -28,7 +32,8 @@ import (
 	"github.com/tappi/tappi/services/payments/model"
 )
 
-// Instruction 发货指令（webhook 体；对齐 teller.Delivery 字段语义）。
+// Instruction delivery instruction (webhook body; field semantics aligned
+// with teller.Delivery).
 type Instruction struct {
 	OrderId     string `json:"orderId"`
 	AccountId   string `json:"accountId"`
@@ -39,32 +44,37 @@ type Instruction struct {
 	Currency    string `json:"currency"`
 }
 
-// 游戏服发货请求头：X-Game-Delivery-Signature =
-// hex(HMAC-SHA256(endpointSecret, rawBody))；游戏服侧验签先于解析。
+// Game server delivery request header: X-Game-Delivery-Signature =
+// hex(HMAC-SHA256(endpointSecret, rawBody)); the game server verifies the
+// signature before parsing.
 const gameSignatureHeader = "X-Game-Delivery-Signature"
 
-// locksEntry 同订单进程内串行化条目：mu 串行化同订单分发；refs 为并发持有
-// 者计数（受 Dispatcher.locksMu 保护），归零即从 map 删除（P1-2：防
-// sync.Map 无限增长——原实现只存不删，每订单一个 Mutex 永久驻留）。
+// locksEntry per-order in-process serialization entry: mu serializes
+// same-order dispatches; refs counts concurrent holders (guarded by
+// Dispatcher.locksMu) and the entry is deleted from the map when refs reach
+// zero (P1-2: prevents unbounded sync.Map growth — the original implementation
+// stored without deleting, leaving one Mutex per order resident forever).
 type locksEntry struct {
 	mu   sync.Mutex
 	refs int
 }
 
-// Dispatcher 发货分发器：核验归属/金额 → 调游戏服发货接口 → 账本记账。
+// Dispatcher delivery dispatcher: verify ownership/amount → call the game
+// server delivery endpoint → record in the ledger.
 type Dispatcher struct {
 	db          *model.DeliveryModel
 	products    *model.ProductModel
 	hc          *http.Client
 	backoff     time.Duration
-	onDelivered func(orderID string) // 投递成功回调（订单投影 DELIVERED；nil 安全）
+	onDelivered func(orderID string) // delivered callback (order projection DELIVERED; nil safe)
 	locks       sync.Map             // order id -> *locksEntry
-	locksMu     sync.Mutex           // 保护 entry 生命周期（创建/refs/删除），不持业务锁
+	locksMu     sync.Mutex           // guards entry lifecycle (create/refs/delete), holds no business lock
 }
 
-// NewDispatcher 构造分发器；baseBackoff 为失败重投基础间隔（恢复面按
-// attempts 指数退避，封顶 6 倍）；onDelivered 为投递成功钩子（订单只读
-// 投影，nil 安全）。
+// NewDispatcher builds the dispatcher; baseBackoff is the base redelivery
+// interval after failure (the recovery face backs off exponentially on
+// attempts, capped at 6x); onDelivered is the delivered hook (read-only order
+// projection, nil safe).
 func NewDispatcher(db *model.DeliveryModel, products *model.ProductModel, timeoutMs int64, baseBackoff time.Duration, onDelivered func(orderID string)) *Dispatcher {
 	if timeoutMs <= 0 {
 		timeoutMs = 5000
@@ -81,8 +91,9 @@ func NewDispatcher(db *model.DeliveryModel, products *model.ProductModel, timeou
 	}
 }
 
-// acquire 取（或建）订单串行化条目并递增引用计数；调用方负责 mu.Lock 后
-// 配对 release（mu.Unlock + 计数递减/按需删除）。
+// acquire fetches (or creates) the order serialization entry and increments
+// the reference count; the caller pairs mu.Lock with release (mu.Unlock +
+// count decrement/delete when due).
 func (d *Dispatcher) acquire(orderID string) *locksEntry {
 	d.locksMu.Lock()
 	defer d.locksMu.Unlock()
@@ -97,7 +108,8 @@ func (d *Dispatcher) acquire(orderID string) *locksEntry {
 	return e
 }
 
-// release 递减引用计数；归零删除 map 条目（无并发持有者，删除安全）。
+// release decrements the reference count; at zero the map entry is deleted
+// (no concurrent holders, safe to delete).
 func (d *Dispatcher) release(orderID string, e *locksEntry) {
 	d.locksMu.Lock()
 	defer d.locksMu.Unlock()
@@ -107,11 +119,12 @@ func (d *Dispatcher) release(orderID string, e *locksEntry) {
 	}
 }
 
-// Dispatch 投递一笔发货指令。成功返回 nil（账本 delivered）；失败返回错误
-// （账本 failed，调用方据此向 teller Deliver 钩子返回非 nil 使订单停 PAID）。
+// Dispatch delivers one delivery instruction. On success returns nil (ledger
+// delivered); on failure returns an error (ledger failed, so the caller can
+// return non-nil from the teller Deliver hook and leave the order PAID).
 func (d *Dispatcher) Dispatch(ctx context.Context, in Instruction) error {
 	if strings.TrimSpace(in.OrderId) == "" {
-		return errors.New("发货指令缺少订单号")
+		return errors.New("delivery instruction missing order id")
 	}
 	entry := d.acquire(in.OrderId)
 	entry.mu.Lock()
@@ -122,13 +135,15 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in Instruction) error {
 
 	row, err := d.db.Get(in.OrderId)
 	if errors.Is(err, model.ErrDeliveryOrderNotFound) {
-		// 非本服务下单或账本缺失（如账本损毁）：以指令补建，充值目标待补单回填
+		// Not placed through this service or the ledger row is missing (e.g.
+		// ledger corruption): backfill from the instruction; the recharge
+		// target is filled in by make-up delivery later.
 		row = &model.DeliveryOrder{
 			OrderId: in.OrderId, SkuId: in.SkuId, ProductId: in.ProductId,
 			Form: in.Form, AmountCents: in.AmountCents, Currency: in.Currency,
 		}
 		if createErr := d.db.CreateTarget(row); createErr != nil && !errors.Is(createErr, model.ErrDeliveryOrderExists) {
-			return fmt.Errorf("建发货账本失败: %w", createErr)
+			return fmt.Errorf("create delivery ledger failed: %w", createErr)
 		}
 		if row, err = d.db.Get(in.OrderId); err != nil {
 			return err
@@ -137,30 +152,31 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in Instruction) error {
 		return err
 	}
 
-	// 幂等：已投递订单直接成功，不二次发货
+	// Idempotency: an already-delivered order returns success directly, no second delivery.
 	if row.Status == model.DeliveryStatusDelivered {
 		return nil
 	}
 
 	product, err := d.products.Get(in.SkuId)
 	if err != nil {
-		return d.fail(row, fmt.Errorf("商品不存在: %s", in.SkuId))
+		return d.fail(row, fmt.Errorf("product not found: %s", in.SkuId))
 	}
-	// 商户归属/金额核验在发货面复核（F15）：账本归属与商品配置漂移即拒绝
+	// Merchant ownership/amount is re-checked on the delivery face (F15):
+	// drift between the ledger owner and the product config is rejected.
 	if row.GameId != "" && row.GameId != product.GameId {
-		return d.fail(row, fmt.Errorf("订单归属 %s 与商品归属 %s 不一致", row.GameId, product.GameId))
+		return d.fail(row, fmt.Errorf("order game %s does not match product game %s", row.GameId, product.GameId))
 	}
 	if in.ProductId != product.ProductId || in.AmountCents != product.AmountCents || in.Currency != product.Currency {
-		return d.fail(row, fmt.Errorf("发货指令与商品配置不一致: sku=%s product=%s/%s amount=%d%s want %s/%d%s",
+		return d.fail(row, fmt.Errorf("delivery instruction does not match product config: sku=%s product=%s/%s amount=%d%s want %s/%d%s",
 			in.SkuId, in.ProductId, in.Form, in.AmountCents, in.Currency,
 			product.ProductId, product.AmountCents, product.Currency))
 	}
 	if row.ServerId <= 0 {
-		return d.fail(row, errors.New("缺少充值目标（区服）"))
+		return d.fail(row, errors.New("missing recharge target (server)"))
 	}
 	ep, err := d.db.GetEndpoint(product.GameId)
 	if err != nil || !ep.Enabled || ep.Secret == "" {
-		return d.fail(row, fmt.Errorf("游戏 %s 未配置可用的发货接口", product.GameId))
+		return d.fail(row, fmt.Errorf("game %s has no configured delivery endpoint", product.GameId))
 	}
 
 	payload, err := json.Marshal(map[string]any{
@@ -187,15 +203,15 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in Instruction) error {
 	req.Header.Set(gameSignatureHeader, hex.EncodeToString(mac.Sum(nil)))
 	resp, err := d.hc.Do(req)
 	if err != nil {
-		return d.fail(row, fmt.Errorf("游戏服不可达: %w", err))
+		return d.fail(row, fmt.Errorf("game server unreachable: %w", err))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return d.fail(row, fmt.Errorf("游戏服发货接口返回 %d: %s", resp.StatusCode, truncate(string(raw), 256)))
+		return d.fail(row, fmt.Errorf("game server delivery endpoint returned %d: %s", resp.StatusCode, truncate(string(raw), 256)))
 	}
 	if err := d.db.MarkDelivered(in.OrderId); err != nil {
-		return fmt.Errorf("记发货成功失败: %w", err)
+		return fmt.Errorf("mark delivery delivered failed: %w", err)
 	}
 	if d.onDelivered != nil {
 		d.onDelivered(in.OrderId)
@@ -203,7 +219,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, in Instruction) error {
 	return nil
 }
 
-// fail 记账失败并按指数退避（封顶 6 倍）定下次重投时间，原样返回错误。
+// fail records the failure and schedules the next redelivery with exponential
+// backoff (capped at 6x), returning the cause unchanged.
 func (d *Dispatcher) fail(row *model.DeliveryOrder, cause error) error {
 	mult := row.Attempts + 1
 	if mult > 6 {
@@ -211,7 +228,7 @@ func (d *Dispatcher) fail(row *model.DeliveryOrder, cause error) error {
 	}
 	next := time.Now().UTC().Add(d.backoff * time.Duration(mult)).Format(time.RFC3339Nano)
 	if err := d.db.MarkFailed(row.OrderId, truncate(cause.Error(), 500), next); err != nil {
-		return fmt.Errorf("记发货失败: %v（原因: %w）", err, cause)
+		return fmt.Errorf("mark delivery failed: %v (cause: %w)", err, cause)
 	}
 	return cause
 }

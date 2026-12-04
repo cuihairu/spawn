@@ -14,18 +14,24 @@ import (
 	"github.com/tappi/tappi/services/payments/internal/svc"
 )
 
-// 平台侧辅助：角色权威在 game-catalog（/me），适配服务不复制角色数据。
+// Platform-side helpers: the role authority lives in game-catalog (/me); the
+// adaptation service does not copy role data.
 
-// errGameOwnershipMissing 游戏无 active 归属记录（无记录或已吊销）：
-// 平台自营商品按 partner 0 落库；管理面显式声明 partner 时与该错误互斥。
+// errGameOwnershipMissing the game has no active ownership record (none or
+// revoked): platform self-operated products are stored under partner 0; when
+// the admin surface explicitly declares a partner, that is mutually exclusive
+// with this error.
 var errGameOwnershipMissing = errors.New("game ownership missing or revoked")
 
-// catalogGameOwnership S2S 查询游戏权威归属（GP-202 F15 商户归属核验）：
-// 商品 partner_id 是对账分成的归属键，不信任管理面入参，以 game-catalog
-// game_ownership 为准（GET /internal/games/:id/ownership，X-Internal-Token
-// 与各服务 INTERNAL_TOKEN 同值）。404 = 无归属记录；非 active（吊销）同样
-// 视为无归属；其余非 200 / 网络失败 = fail-closed（无法核验就不该让归属
-// 落库）。
+// catalogGameOwnership S2S query of the game's authoritative ownership
+// (GP-202 F15 merchant ownership verification): the product partner_id is the
+// ownership key for settlement splits; admin input is not trusted and
+// game-catalog game_ownership is the source of truth
+// (GET /internal/games/:id/ownership, X-Internal-Token shares the same value as
+// every service's INTERNAL_TOKEN). 404 = no ownership record; non-active
+// (revoked) is also treated as no ownership; any other non-200 / network
+// failure = fail closed (if it cannot be verified, ownership must not be
+// stored).
 func catalogGameOwnership(ctx context.Context, svcCtx *svc.ServiceContext, gameID string) (int64, error) {
 	c := catalogClient(svcCtx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -78,7 +84,7 @@ func catalogClient(svcCtx *svc.ServiceContext) *platformClient {
 	return newPlatformClient(svcCtx.Config.GameCatalog.BaseURL, svcCtx.Config.GameCatalog.Timeout)
 }
 
-// platformRole 经 game-catalog GET /me 读取平台角色（单一事实源）。
+// platformRole reads the platform role via game-catalog GET /me (single source of truth).
 func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (string, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogClient(svcCtx).base+"/me", nil)
 	if err != nil {
@@ -101,8 +107,9 @@ func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader st
 	}
 	var me struct {
 		Role string `json:"role"`
-		// 合作方 id：game-catalog /me 的字段名为 partner_id（MeResponse），
-		// 历史上曾按 partnerId 反序列化，GP-404 合作方自助面按 partner_id 取。
+		// Partner id: the game-catalog /me field name is partner_id
+		// (MeResponse); historically it was deserialized as partnerId, and the
+		// GP-404 partner self-service surface reads partner_id.
 		PartnerId int64 `json:"partner_id"`
 	}
 	if err := json.Unmarshal(raw, &me); err != nil {
@@ -111,40 +118,43 @@ func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader st
 	return me.Role, me.PartnerId, nil
 }
 
-// requireAdminRole 管理面角色守卫：platform_admin/operator 放行。
+// requireAdminRole admin surface role guard: platform_admin/operator pass.
 func requireAdminRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) error {
 	role, _, err := platformRole(ctx, svcCtx, authHeader)
 	if err != nil {
-		return newAPIError(http.StatusBadGateway, "角色服务不可用")
+		return newAPIError(http.StatusBadGateway, "role service unavailable")
 	}
 	if role != "platform_admin" && role != "operator" {
-		return newAPIError(http.StatusForbidden, "无权限执行该操作")
+		return newAPIError(http.StatusForbidden, "no permission to perform this action")
 	}
 	return nil
 }
 
-// requirePartnerRole 合作方自助面角色守卫（GP-404）：角色必须是 partner 且
-// 已绑定合作方 id（game-catalog /me 权威判定，不信任客户端声明）。
-// 未绑定合作方返回 0，由调用方按 403 拒绝——partner 角色但无归属时不应看到
-// 任何结算数据。
+// requirePartnerRole partner self-service role guard (GP-404): the role must be
+// partner and a partner id must be bound (game-catalog /me is the authoritative
+// decision; client claims are not trusted). An unbound partner returns 0 and
+// the caller rejects with 403 — a partner-role account with no ownership must
+// not see any settlement data.
 func requirePartnerRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (int64, error) {
 	role, partnerID, err := platformRole(ctx, svcCtx, authHeader)
 	if err != nil {
-		return 0, newAPIError(http.StatusBadGateway, "角色服务不可用")
+		return 0, newAPIError(http.StatusBadGateway, "role service unavailable")
 	}
 	if role != "partner" {
-		return 0, newAPIError(http.StatusForbidden, "无权限执行该操作")
+		return 0, newAPIError(http.StatusForbidden, "no permission to perform this action")
 	}
 	if partnerID <= 0 {
-		return 0, newAPIError(http.StatusForbidden, "当前账号未绑定合作方")
+		return 0, newAPIError(http.StatusForbidden, "current account is not bound to a partner")
 	}
 	return partnerID, nil
 }
 
-// catalogServerOpen 校验充值目标：serverId 必须出现在 game-catalog 该游戏的
-// 公开区服列表（公开列表只对已上架游戏开放且隐藏 closed，见 GP-201 口径），
-// 且状态为 open（maintenance/closed 不可充值）。目录不可达时 fail-closed
-// ——无法核验充值目标就不该让可发货订单成立。
+// catalogServerOpen validates a top-up target: serverId must appear in the
+// game-catalog public server list for that game (the public list is only
+// available for published games and hides closed servers, see GP-201 scope),
+// and the status must be open (maintenance/closed cannot be topped up). When
+// the catalog is unreachable it fails closed — if the top-up target cannot be
+// verified, no deliverable order should be allowed.
 func catalogServerOpen(ctx context.Context, svcCtx *svc.ServiceContext, gameID string, serverID int64) (bool, error) {
 	c := catalogClient(svcCtx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/games/"+url.PathEscape(gameID)+"/servers", nil)

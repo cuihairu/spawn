@@ -10,10 +10,11 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// Open 打开数据库；DSN 含 file:/.db 走 SQLite（CGO），否则 MySQL。
+// Open opens the database; a DSN containing file:/.db uses SQLite (CGO),
+// otherwise MySQL.
 func Open(dataSource string) (*sql.DB, error) {
 	if dataSource == "" {
-		return nil, fmt.Errorf("datasource 不能为空")
+		return nil, fmt.Errorf("datasource must not be empty")
 	}
 	driver, dsn := "sqlite3", dataSource
 	if !strings.Contains(dataSource, "file:") {
@@ -23,8 +24,9 @@ func Open(dataSource string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// SQLite 单写者：限制单连接串行化全部访问，防并发写触发 SQLITE_BUSY
-	//（P1-3 修复）；MySQL 由连接池并发（InnoDB 行锁）。
+	// SQLite single writer: restrict to one connection to serialize all access
+	// and prevent concurrent writes from triggering SQLITE_BUSY (P1-3 fix);
+	// MySQL goes concurrent via the connection pool (InnoDB row locks).
 	if driver == "sqlite3" {
 		db.SetMaxOpenConns(1)
 	}

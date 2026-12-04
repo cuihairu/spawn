@@ -127,7 +127,7 @@ func TestNewServiceContext_OpenPanics(t *testing.T) {
 		cfg := svcConfig("file:" + t.TempDir() + "/a.db")
 		cfg.Auth.JWTSecret = "   "
 		NewServiceContext(cfg)
-	}, "JWT 密钥")
+	}, "JWT secret not configured")
 
 	// 空 DSN → 打不开库
 	assertPanic(t, func() {

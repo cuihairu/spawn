@@ -11,8 +11,8 @@ import (
 )
 
 func TestErrorHandler_NonAPIError(t *testing.T) {
-	code, msg := ErrorHandler(context.Background(), errors.New("参数解析失败"))
-	if code != http.StatusBadRequest || msg != "参数解析失败" {
+	code, msg := ErrorHandler(context.Background(), errors.New("parameter parsing failed"))
+	if code != http.StatusBadRequest || msg != "parameter parsing failed" {
 		t.Fatalf("ErrorHandler(non-apiError) = (%d,%v), want (400,原文)", code, msg)
 	}
 }

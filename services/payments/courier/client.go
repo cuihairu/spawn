@@ -1,11 +1,15 @@
 package courier
 
-// Courier 支付网关只读客户端（契约 Frozen payment v1.1，见 docs/zh/contract/
-// payment.md）：scope 仅经 X-Courier-Game-Id / X-Courier-Env 请求头传递，
-// 不在 URL/payload 携带；玩家令牌透传，归属校验在 Courier 侧（非本人 404）。
+// Read-only client for the Courier payment gateway (contract Frozen payment
+// v1.1, see docs/zh/contract/payment.md): scope travels only via the
+// X-Courier-Game-Id / X-Courier-Env request headers, never in URL/payload;
+// the player token is passed through, ownership checks live on the Courier
+// side (404 when not the owner).
 //
-// 本服务不复制订单状态机：订单/金额事实源在 Courier（teller），这里只做
-// 下发转发 + 金额/币种/商户归属核验 + 回调验签接缝。
+// This service does not copy the order state machine: the source of truth for
+// orders/amounts is Courier (teller); this client only does delivery
+// forwarding + amount/currency/merchant ownership verification + a callback
+// signature-verification seam.
 
 import (
 	"bytes"
@@ -19,7 +23,7 @@ import (
 	"time"
 )
 
-// APIError Courier 错误（信封 {error:{code,message}} 展开）。
+// APIError Courier error (expanded from the {error:{code,message}} envelope).
 type APIError struct {
 	HTTPStatus int
 	Code       string
@@ -30,12 +34,14 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("courier %s: %s", e.Code, e.Message)
 }
 
-// IsCode 判断是否为指定契约错误码（如 PAYMENT_SKU_NOT_FOUND）。
+// IsCode reports whether the error carries the given contract error code
+// (e.g. PAYMENT_SKU_NOT_FOUND).
 func (e *APIError) IsCode(code string) bool {
 	return e.Code == code
 }
 
-// Order 订单快照（payment.md v1.1 数据模型；只读投影，不复制状态机）。
+// Order order snapshot (payment.md v1.1 data model; read-only projection, no
+// copied state machine).
 type Order struct {
 	Id          string `json:"id"`
 	Status      string `json:"status"` // CREATED/PAID/DELIVERED/CLOSED
@@ -51,7 +57,7 @@ type Order struct {
 	DeliveredAt string `json:"deliveredAt"`
 }
 
-// Sku 可购 SKU 列表项（价格表投影）。
+// Sku purchasable SKU list item (price-table projection).
 type Sku struct {
 	Id          string `json:"id"`
 	ProductId   string `json:"productId"`
@@ -60,7 +66,7 @@ type Sku struct {
 	Currency    string `json:"currency"`
 }
 
-// Client Courier 支付网关 HTTP 客户端。
+// Client HTTP client for the Courier payment gateway.
 type Client struct {
 	baseURL string
 	http    *http.Client
@@ -81,7 +87,7 @@ type envelope struct {
 	} `json:"error"`
 }
 
-// ListSkus GET /v1/payments/skus（Bearer 透传，scope 仅 header）。
+// ListSkus GET /v1/payments/skus (bearer passed through, scope in headers only).
 func (c *Client) ListSkus(gameID, env, bearer string) ([]Sku, error) {
 	var out []Sku
 	if err := c.call(http.MethodGet, c.baseURL+"/v1/payments/skus", gameID, env, bearer, nil, &out); err != nil {
@@ -90,7 +96,8 @@ func (c *Client) ListSkus(gameID, env, bearer string) ([]Sku, error) {
 	return out, nil
 }
 
-// CreateOrder POST /v1/payments/orders（请求体仅 {skuId}，服务端定价）。
+// CreateOrder POST /v1/payments/orders (request body is {skuId} only; the
+// server sets the price).
 func (c *Client) CreateOrder(gameID, env, bearer, skuID string) (*Order, error) {
 	var out Order
 	body := map[string]string{"skuId": skuID}
@@ -100,7 +107,7 @@ func (c *Client) CreateOrder(gameID, env, bearer, skuID string) (*Order, error) 
 	return &out, nil
 }
 
-// GetOrder GET /v1/payments/orders/{orderId}。
+// GetOrder GET /v1/payments/orders/{orderId}.
 func (c *Client) GetOrder(gameID, env, bearer, orderID string) (*Order, error) {
 	var out Order
 	if err := c.call(http.MethodGet, c.baseURL+"/v1/payments/orders/"+url.PathEscape(orderID), gameID, env, bearer, nil, &out); err != nil {
@@ -109,8 +116,8 @@ func (c *Client) GetOrder(gameID, env, bearer, orderID string) (*Order, error) {
 	return &out, nil
 }
 
-// ListOrders GET /v1/payments/orders（我的订单，updatedAt 降序；契约无分页
-// 查询参数，响应 {items, nextCursor}）。
+// ListOrders GET /v1/payments/orders (own orders, updatedAt descending; the
+// contract has no pagination query params, response is {items, nextCursor}).
 func (c *Client) ListOrders(gameID, env, bearer string) ([]Order, error) {
 	var page struct {
 		Items      []Order `json:"items"`
@@ -122,18 +129,21 @@ func (c *Client) ListOrders(gameID, env, bearer string) ([]Order, error) {
 	return page.Items, nil
 }
 
-// ForwardCallback POST /v1/payments/callback（S2S，无 Bearer）：以 X-Payment-
-// Signature（HMAC-SHA256 十六进制）转发渠道回调 raw body。验签由本服务
-// 先做（原生渠道签名），这里构造 Courier 期望的 HMAC。
+// ForwardCallback POST /v1/payments/callback (S2S, no bearer): forwards the
+// channel callback raw body with X-Payment-Signature (HMAC-SHA256 hex).
+// Signature verification is done by this service first (native channel
+// signature); this call builds the HMAC Courier expects.
 //
-// gatewayID/gatewayEnv 是订单归属的 Courier scope（映射解析结果）：网关
-// scope 中间件先于 auth 生效，对 /v1/payments/* 含 callback 一律要求
-// X-Courier-Game-Id / X-Courier-Env，缺失即 COMMON_INVALID_ARGUMENT。
-// 两者必须非空（调用方按订单投影解析后提供；空即本层拒绝，防静默回退
-// 成必 400 的转发）。
+// gatewayID/gatewayEnv is the Courier scope the order belongs to (resolved
+// from the mapping): the gateway scope middleware runs before auth and
+// requires X-Courier-Game-Id / X-Courier-Env on all /v1/payments/* including
+// callback, missing means COMMON_INVALID_ARGUMENT. Both must be non-empty
+// (the caller provides them after resolving the order projection; empty is
+// rejected at this layer to prevent silently falling back to a forward that
+// is guaranteed to 400).
 func (c *Client) ForwardCallback(rawBody []byte, hmacHex, gatewayID, gatewayEnv string) error {
 	if gatewayID == "" || gatewayEnv == "" {
-		return errors.New("courier 回调转发缺 scope（X-Courier-Game-Id/Env）")
+		return errors.New("courier callback forward missing scope (X-Courier-Game-Id/Env)")
 	}
 	req, err := http.NewRequest(http.MethodPost, c.baseURL+"/v1/payments/callback", bytes.NewReader(rawBody))
 	if err != nil {
@@ -154,7 +164,7 @@ func (c *Client) ForwardCallback(rawBody []byte, hmacHex, gatewayID, gatewayEnv 
 	}
 	var env2 envelope
 	if err := json.Unmarshal(raw, &env2); err != nil {
-		return fmt.Errorf("courier 响应非信封: %w", err)
+		return fmt.Errorf("courier response is not an envelope: %w", err)
 	}
 	if env2.Error != nil {
 		return &APIError{HTTPStatus: resp.StatusCode, Code: env2.Error.Code, Message: env2.Error.Message}
@@ -165,18 +175,24 @@ func (c *Client) ForwardCallback(rawBody []byte, hmacHex, gatewayID, gatewayEnv 
 	return nil
 }
 
-// ---- 管理面（Courier payment v1.2，/v1/payments/admin/*，S2S 运营面）----
+// ---- Admin plane (Courier payment v1.2, /v1/payments/admin/*, S2S ops face) ----
 //
-// 管理端点认证 = Authorization: Bearer <AdminToken>（空 token fail-closed 401，
-// 网关侧不配置不裸奔）；端点本身不经玩家 Bearer-scope 路由，但网关全局 scope
-// 中间件先于业务校验仍强制两 header（缺失即 400），故方法签名与玩家面一致
-// 保留 gameID/env——调用方按订单/商品所属游戏解析 courier scope 传入。
-// 管理凭证与玩家令牌不混用：adminToken 独立于 bearer。
+// Admin endpoint auth = Authorization: Bearer <AdminToken> (empty token is
+// fail-closed 401; the gateway never leaves it unprotected when unconfigured);
+// the endpoints themselves are not on player bearer-scope routes, but the
+// gateway global scope middleware still enforces the two headers before
+// business validation (missing means 400), so the method signatures keep
+// gameID/env like the player face — the caller resolves the courier scope from
+// the game the order/product belongs to and passes it in.
+// Admin credentials and player tokens are never mixed: adminToken is separate
+// from the bearer.
 
-// AdminSkuReq 管理面 SKU 登记/改价请求（v1.2 管理端点；服务端定价事实）。
-// GameID/Env（契约 v1.3 SKU scope 隔离）让登记按 scope 隔离：带 gameId 的
-// SKU 只在其 scope 可见可购，跨 scope 按不存在处理；空 = 全局。旧网关把
-// 未知字段当缺省忽略，行为不变。
+// AdminSkuReq admin-plane SKU registration/price-update request (v1.2 admin
+// endpoints; the server is the pricing source of truth).
+// GameID/Env (contract v1.3 SKU scope isolation) makes registration
+// scope-isolated: a SKU with a gameId is visible/purchasable only within its
+// scope; other scopes treat it as nonexistent; empty = global. The older
+// gateway ignores unknown fields as defaults, behavior unchanged.
 type AdminSkuReq struct {
 	SkuId       string `json:"skuId"`
 	ProductId   string `json:"productId"`
@@ -187,7 +203,8 @@ type AdminSkuReq struct {
 	Env         string `json:"env,omitempty"`
 }
 
-// AdminOrder 管理面订单视图（v1.2；不下发 payToken，含断单态 PAID 标识与退款登记事实）。
+// AdminOrder admin-plane order view (v1.2; payToken never sent down; includes
+// the stuck-order PAID marker and refund registration facts).
 type AdminOrder struct {
 	Id          string           `json:"id"`
 	Status      string           `json:"status"`
@@ -205,13 +222,14 @@ type AdminOrder struct {
 	Refunds     []AdminRefundEnt `json:"refunds,omitempty"`
 }
 
-// AdminOrderPage 管理面全局检索分页（cursor keyset = updatedAt+orderID base64）。
+// AdminOrderPage admin-plane global search pagination (cursor keyset =
+// updatedAt+orderID base64).
 type AdminOrderPage struct {
 	Items      []AdminOrder `json:"items"`
 	NextCursor string       `json:"nextCursor"`
 }
 
-// AdminRefundEnt 退款登记事实条目（v1.2 管理面）。
+// AdminRefundEnt refund registration fact entry (v1.2 admin plane).
 type AdminRefundEnt struct {
 	Action      string `json:"action"`
 	AmountCents int64  `json:"amountCents"`
@@ -219,19 +237,22 @@ type AdminRefundEnt struct {
 	At          string `json:"at"`
 }
 
-// AdminRefund 管理面退款登记结果（幂等：同订单同动作重复登记返回既有）。
+// AdminRefund admin-plane refund registration result (idempotent: registering
+// the same order+action again returns the existing entry).
 type AdminRefund struct {
 	OrderId string         `json:"orderId"`
 	Refund  AdminRefundEnt `json:"refund"`
 }
 
-// AdminRedeliver 管理面断单（停 PAID）对账重发结果。
+// AdminRedeliver admin-plane reconciliation redelivery result for a stuck
+// order (stuck at PAID).
 type AdminRedeliver struct {
 	Order       AdminOrder `json:"order"`
 	Redelivered bool       `json:"redelivered"`
 }
 
-// AdminOrderQuery 管理面检索筛选（gameId/status/accountId + 有界分页）。
+// AdminOrderQuery admin-plane search filters (gameId/status/accountId +
+// bounded pagination).
 type AdminOrderQuery struct {
 	GameId    string
 	Status    string
@@ -240,9 +261,10 @@ type AdminOrderQuery struct {
 	Cursor    string
 }
 
-// adminBearer 管理凭证封装（Authorization: Bearer <token>）；空 token = 不设
-// Authorization 头，网关 fail-closed 401 COMMON_UNAUTHENTICATED 原样上抛
-// （APIError），调用方据此判定管理面未接线。
+// adminBearer wraps the admin credential (Authorization: Bearer <token>);
+// empty token = no Authorization header, the gateway's fail-closed 401
+// COMMON_UNAUTHENTICATED is surfaced as-is (APIError) so the caller can tell
+// the admin plane is not wired up.
 func adminBearer(token string) string {
 	if token == "" {
 		return ""
@@ -250,8 +272,9 @@ func adminBearer(token string) string {
 	return "Bearer " + token
 }
 
-// AdminSku POST /v1/payments/admin/skus（登记/改价 SKU；重复登记 = 改价，已建
-// 订单不受影响）。服务端定价事实，接入方按 game 归属登记。
+// AdminSku POST /v1/payments/admin/skus (register/price-update a SKU;
+// re-registering = price update, existing orders are unaffected). The server
+// is the pricing source of truth; integrators register per game ownership.
 func (c *Client) AdminSku(gameID, env, adminToken string, req *AdminSkuReq) (*Sku, error) {
 	var out struct {
 		Sku Sku `json:"sku"`
@@ -262,7 +285,8 @@ func (c *Client) AdminSku(gameID, env, adminToken string, req *AdminSkuReq) (*Sk
 	return &out.Sku, nil
 }
 
-// AdminListOrders GET /v1/payments/admin/orders（全局检索 + 有界分页）。
+// AdminListOrders GET /v1/payments/admin/orders (global search + bounded
+// pagination).
 func (c *Client) AdminListOrders(gameID, env, adminToken string, q AdminOrderQuery) (*AdminOrderPage, error) {
 	u, err := url.Parse(c.baseURL + "/v1/payments/admin/orders")
 	if err != nil {
@@ -292,7 +316,8 @@ func (c *Client) AdminListOrders(gameID, env, adminToken string, q AdminOrderQue
 	return &out, nil
 }
 
-// AdminGetOrder GET /v1/payments/admin/orders/{orderId}（管理详情，无 payToken）。
+// AdminGetOrder GET /v1/payments/admin/orders/{orderId} (admin detail, no
+// payToken).
 func (c *Client) AdminGetOrder(gameID, env, adminToken, orderID string) (*AdminOrder, error) {
 	var out AdminOrder
 	if err := c.call(http.MethodGet, c.baseURL+"/v1/payments/admin/orders/"+url.PathEscape(orderID), gameID, env, adminBearer(adminToken), nil, &out); err != nil {
@@ -301,8 +326,9 @@ func (c *Client) AdminGetOrder(gameID, env, adminToken, orderID string) (*AdminO
 	return &out, nil
 }
 
-// AdminRedeliver POST /v1/payments/admin/orders/{orderId}/redeliver（断单对账
-// 重发）：仅停 PAID 可重发；DELIVERED/CLOSED 409 PAYMENT_ORDER_STATE。
+// AdminRedeliver POST /v1/payments/admin/orders/{orderId}/redeliver
+// (reconciliation redelivery for stuck orders): only orders stuck at PAID can
+// be redelivered; DELIVERED/CLOSED gets 409 PAYMENT_ORDER_STATE.
 func (c *Client) AdminRedeliver(gameID, env, adminToken, orderID string) (*AdminRedeliver, error) {
 	var out AdminRedeliver
 	if err := c.call(http.MethodPost, c.baseURL+"/v1/payments/admin/orders/"+url.PathEscape(orderID)+"/redeliver", gameID, env, adminBearer(adminToken), nil, &out); err != nil {
@@ -311,9 +337,10 @@ func (c *Client) AdminRedeliver(gameID, env, adminToken, orderID string) (*Admin
 	return &out, nil
 }
 
-// AdminRefund POST /v1/payments/admin/orders/{orderId}/refund（退款/冲正登记；
-// action REFUND/CORRECTION）。金额 ≤ 实付（≤0 记全额，网关侧兜底）；幂等：
-// 同订单同动作重复登记返回既有。
+// AdminRefund POST /v1/payments/admin/orders/{orderId}/refund (refund/
+// correction registration; action REFUND/CORRECTION). Amount must be ≤ what
+// was paid (≤0 records the full amount, clamped gateway-side); idempotent:
+// registering the same order+action again returns the existing entry.
 func (c *Client) AdminRefund(gameID, env, adminToken, orderID, action string, amountCents int64, reason string) (*AdminRefund, error) {
 	body := map[string]any{"action": action, "amountCents": amountCents}
 	if reason != "" {
@@ -339,8 +366,9 @@ func (c *Client) call(method, urlStr, gameID, env, bearer string, reqBody any, o
 	if err != nil {
 		return err
 	}
-	// scope 仅经 header（scope.md 传输节）；Bearer 原样透传（调用方传完整
-	// Authorization 头，如 "Bearer <token>"）
+	// scope travels in headers only (scope.md transport section); the bearer is
+	// passed through as-is (the caller supplies a full Authorization header,
+	// e.g. "Bearer <token>")
 	req.Header.Set("X-Courier-Game-Id", gameID)
 	req.Header.Set("X-Courier-Env", env)
 	if bearer != "" {
@@ -360,7 +388,7 @@ func (c *Client) call(method, urlStr, gameID, env, bearer string, reqBody any, o
 	}
 	var env2 envelope
 	if err := json.Unmarshal(raw, &env2); err != nil {
-		return fmt.Errorf("courier 响应非信封: %w", err)
+		return fmt.Errorf("courier response is not an envelope: %w", err)
 	}
 	if env2.Error != nil {
 		return &APIError{HTTPStatus: resp.StatusCode, Code: env2.Error.Code, Message: env2.Error.Message}
@@ -376,5 +404,5 @@ func (c *Client) call(method, urlStr, gameID, env, bearer string, reqBody any, o
 	return nil
 }
 
-// ErrUpstream 上游不可达包装判定。
+// ErrUpstream wrapper marker for an unreachable upstream.
 var ErrUpstream = errors.New("courier upstream error")

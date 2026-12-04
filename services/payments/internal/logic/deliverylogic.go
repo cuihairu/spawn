@@ -1,8 +1,9 @@
 package logic
 
-// GP-203 发货接缝：teller Deliver 钩子的签名 webhook 落地面 + 补单/恢复
-// 管理面。验签先于解析（对齐 payment.md 安全边界 2 口径）；Secret 未配置
-// 时分发 fail-closed（全部 403），不设旁路。
+// GP-203 delivery seam: the signed webhook landing surface for the teller
+// Deliver hook + the redelivery/recovery admin surface. Signature verification
+// precedes parsing (aligned with the payment.md security boundary 2 policy);
+// when the Secret is unset, dispatch fails closed (all 403) with no bypass.
 
 import (
 	"context"
@@ -23,7 +24,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// DeliveryLogic 发货分发 webhook + 补单管理面。
+// DeliveryLogic delivery dispatch webhook + redelivery admin surface.
 type DeliveryLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -38,37 +39,40 @@ func NewDeliveryLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Delivery
 	}
 }
 
-// Dispatch 处理发货分发 webhook（S2S，无 Bearer）：HMAC-SHA256 验签先于
-// body 解析，签名缺失/不匹配一律 403。投递失败返回 502（调用方=teller
-// Deliver 钩子据此返回错误，订单停 PAID 可对账）。
+// Dispatch handles the delivery dispatch webhook (S2S, no Bearer): HMAC-SHA256
+// signature verification precedes body parsing; a missing/mismatched signature
+// is always 403. Delivery failure returns 502 (the caller, the teller Deliver
+// hook, propagates the error so the order stays PAID and can be reconciled).
 func (l *DeliveryLogic) Dispatch(rawBody []byte, signature string) error {
 	secret := l.svcCtx.Config.Delivery.Secret
 	if secret == "" {
-		// fail-closed：未配置分发密钥即全部拒绝，不提供任何旁路
+		// fail-closed: an unconfigured dispatch secret rejects everything, no
+		// bypass of any kind
 		l.Error("delivery dispatch rejected: PAYMENTS_DELIVERY_SECRET not configured")
-		return newAPIError(http.StatusForbidden, "发货分发未配置")
+		return newAPIError(http.StatusForbidden, "delivery dispatch is not configured")
 	}
 	if signature == "" {
-		return newAPIError(http.StatusForbidden, "发货签名缺失")
+		return newAPIError(http.StatusForbidden, "missing delivery signature")
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(rawBody)
 	if !hmac.Equal([]byte(signature), []byte(hex.EncodeToString(mac.Sum(nil)))) {
-		return newAPIError(http.StatusForbidden, "发货签名无效")
+		return newAPIError(http.StatusForbidden, "invalid delivery signature")
 	}
-	// 验签通过后才解析
+	// Parse only after signature verification passes
 	var in delivery.Instruction
 	if err := json.Unmarshal(rawBody, &in); err != nil || strings.TrimSpace(in.OrderId) == "" {
-		return newAPIError(http.StatusBadRequest, "发货指令无效")
+		return newAPIError(http.StatusBadRequest, "invalid delivery instruction")
 	}
 	if err := l.svcCtx.Dispatcher.Dispatch(l.ctx, in); err != nil {
 		l.Errorf("deliver order=%s failed: %v", in.OrderId, err)
-		return newAPIError(http.StatusBadGateway, "发货失败："+err.Error())
+		return newAPIError(http.StatusBadGateway, "delivery failed: "+err.Error())
 	}
 	return nil
 }
 
-// ConfigureEndpoint 配置游戏服发货接口（platform_admin/operator）。
+// ConfigureEndpoint configures the game server delivery endpoint
+// (platform_admin/operator).
 func (l *DeliveryLogic) ConfigureEndpoint(req *types.SetDeliveryEndpointRequest, authHeader string) (*types.DeliveryEndpointResponse, error) {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return nil, err
@@ -76,10 +80,10 @@ func (l *DeliveryLogic) ConfigureEndpoint(req *types.SetDeliveryEndpointRequest,
 	endpoint := strings.TrimSpace(req.Endpoint)
 	secret := strings.TrimSpace(req.Secret)
 	if endpoint == "" || secret == "" {
-		return nil, newAPIError(http.StatusBadRequest, "发货接口与密钥不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "delivery endpoint and secret must not be empty")
 	}
 	if u, err := url.Parse(endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, newAPIError(http.StatusBadRequest, "发货接口必须为 http(s) 地址")
+		return nil, newAPIError(http.StatusBadRequest, "delivery endpoint must be an http(s) URL")
 	}
 	enabled := true
 	if req.Enabled != nil {
@@ -89,12 +93,13 @@ func (l *DeliveryLogic) ConfigureEndpoint(req *types.SetDeliveryEndpointRequest,
 		GameId: req.GameId, Endpoint: endpoint, Secret: secret, Enabled: enabled,
 	}); err != nil {
 		l.Errorf("upsert delivery endpoint failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "保存发货接口失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to save delivery endpoint")
 	}
 	return l.endpointView(req.GameId)
 }
 
-// GetEndpoint 查看游戏服发货接口配置（密钥只回是否已设置）。
+// GetEndpoint views the game server delivery endpoint configuration (the
+// secret is only reported as set/unset).
 func (l *DeliveryLogic) GetEndpoint(req *types.DeliveryEndpointPathRequest, authHeader string) (*types.DeliveryEndpointResponse, error) {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return nil, err
@@ -105,18 +110,18 @@ func (l *DeliveryLogic) GetEndpoint(req *types.DeliveryEndpointPathRequest, auth
 func (l *DeliveryLogic) endpointView(gameId string) (*types.DeliveryEndpointResponse, error) {
 	ep, err := l.svcCtx.DeliveryDB.GetEndpoint(gameId)
 	if errors.Is(err, model.ErrDeliveryEndpointNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "未配置发货接口")
+		return nil, newAPIError(http.StatusNotFound, "delivery endpoint not configured")
 	}
 	if err != nil {
 		l.Errorf("get delivery endpoint failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询发货接口失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query delivery endpoint")
 	}
 	return &types.DeliveryEndpointResponse{Endpoint: types.DeliveryEndpointView{
 		GameId: ep.GameId, Endpoint: ep.Endpoint, SecretSet: ep.Secret != "", Enabled: ep.Enabled, UpdatedAt: ep.UpdatedAt,
 	}}, nil
 }
 
-// ListDeliveries 管理面投递列表（可按游戏/状态筛）。
+// ListDeliveries admin delivery list (filterable by game/status).
 func (l *DeliveryLogic) ListDeliveries(req *types.DeliveryListRequest, authHeader string) (*types.DeliveryListResponse, error) {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return nil, err
@@ -124,7 +129,7 @@ func (l *DeliveryLogic) ListDeliveries(req *types.DeliveryListRequest, authHeade
 	rows, err := l.svcCtx.DeliveryDB.ListByGame(req.GameId, req.Status, 100)
 	if err != nil {
 		l.Errorf("list deliveries failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询投递列表失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query delivery list")
 	}
 	items := make([]types.DeliveryOrderView, 0, len(rows))
 	for _, row := range rows {
@@ -133,48 +138,50 @@ func (l *DeliveryLogic) ListDeliveries(req *types.DeliveryListRequest, authHeade
 	return &types.DeliveryListResponse{Items: items}, nil
 }
 
-// Redeliver 补单入口（platform_admin/operator）：对未发货订单立即重投。
-// 已投递订单拒绝（幂等红线：不二次发货）。
+// Redeliver redelivery entry point (platform_admin/operator): immediately
+// re-dispatches an undelivered order. Already-delivered orders are rejected
+// (idempotency red line: never deliver twice).
 func (l *DeliveryLogic) Redeliver(req *types.DeliveryOrderPathRequest, authHeader string) error {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return err
 	}
 	row, err := l.svcCtx.DeliveryDB.Get(req.OrderId)
 	if errors.Is(err, model.ErrDeliveryOrderNotFound) {
-		return newAPIError(http.StatusNotFound, "投递记录不存在")
+		return newAPIError(http.StatusNotFound, "delivery record not found")
 	}
 	if err != nil {
 		l.Errorf("get delivery %s failed: %v", req.OrderId, err)
-		return newAPIError(http.StatusInternalServerError, "查询投递记录失败")
+		return newAPIError(http.StatusInternalServerError, "failed to query delivery record")
 	}
 	if row.Status == model.DeliveryStatusDelivered {
-		return newAPIError(http.StatusConflict, "订单已发货，不重复发货")
+		return newAPIError(http.StatusConflict, "order already delivered, will not deliver again")
 	}
 	return l.dispatchRow(row)
 }
 
-// BackfillTarget 补单回填充值目标（账本缺失目标/账本补建后的订单）。
+// BackfillTarget backfills the recharge target (for orders missing a target in
+// the ledger or created after ledger backfill).
 func (l *DeliveryLogic) BackfillTarget(req *types.BackfillTargetRequest, authHeader string) error {
 	if err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return err
 	}
 	if req.ServerId <= 0 {
-		return newAPIError(http.StatusBadRequest, "区服不能为空")
+		return newAPIError(http.StatusBadRequest, "game server must not be empty")
 	}
 	row, err := l.svcCtx.DeliveryDB.Get(req.OrderId)
 	if errors.Is(err, model.ErrDeliveryOrderNotFound) {
-		return newAPIError(http.StatusNotFound, "投递记录不存在")
+		return newAPIError(http.StatusNotFound, "delivery record not found")
 	}
 	if err != nil {
 		l.Errorf("get delivery %s failed: %v", req.OrderId, err)
-		return newAPIError(http.StatusInternalServerError, "查询投递记录失败")
+		return newAPIError(http.StatusInternalServerError, "failed to query delivery record")
 	}
 	if row.Status == model.DeliveryStatusDelivered {
-		return newAPIError(http.StatusConflict, "订单已发货，目标不可改")
+		return newAPIError(http.StatusConflict, "order already delivered, target cannot be changed")
 	}
 	if err := l.svcCtx.DeliveryDB.SetTarget(req.OrderId, req.ServerId, req.RoleId); err != nil {
 		l.Errorf("backfill target failed: %v", err)
-		return newAPIError(http.StatusInternalServerError, "回填目标失败")
+		return newAPIError(http.StatusInternalServerError, "failed to backfill target")
 	}
 	return nil
 }
@@ -190,7 +197,7 @@ func (l *DeliveryLogic) dispatchRow(row *model.DeliveryOrder) error {
 		Currency:    row.Currency,
 	}); err != nil {
 		l.Errorf("redeliver order=%s failed: %v", row.OrderId, err)
-		return newAPIError(http.StatusBadGateway, "发货失败："+err.Error())
+		return newAPIError(http.StatusBadGateway, "delivery failed: "+err.Error())
 	}
 	return nil
 }

@@ -1,30 +1,37 @@
 package channel
 
-// 真实渠道适配注册表（GP-202）：按 callback/:channel 渠道名选择已配置的
-// 原生验签适配器。未配置/未知渠道回退 RealChannel 占位（恒 501）。
+// Real channel adapter registry (GP-202): picks the configured native
+// signature-verification adapter by the callback/:channel channel name.
+// Unconfigured/unknown channels fall back to the RealChannel placeholder
+// (always 501).
 //
-// 渠道验签材料均为公开材料（平台证书/公钥）经环境变量注入；注入为空 =
-// 该渠道未接入（501），与「真实渠道未接入返回 501，绝不拿沙箱 HMAC 冒充」
-// 语义一致（payment.md 安全边界 2）。
+// Channel verification material is all public material (platform
+// certificates/public keys) injected via environment variables; an empty
+// injection = that channel is not wired up (501), consistent with "an unwired
+// real channel returns 501 and never impersonates with the sandbox HMAC"
+// (payment.md security boundary 2).
 
 import (
 	"strings"
 )
 
-// RealConfig 真实渠道验签材料配置（来自 env，见 etc/payments-api.yaml）。
+// RealConfig real-channel verification material config (from env, see
+// etc/payments-api.yaml).
 type RealConfig struct {
-	// WechatPlatformCert 微信 v3 平台证书 PEM（CERTIFICATE 载体）。
+	// WechatPlatformCert WeChat Pay v3 platform certificate PEM (CERTIFICATE
+	// container).
 	WechatPlatformCert string
-	// AlipayPublicKey 支付宝公钥 PEM（PUBLIC KEY 载体）。
+	// AlipayPublicKey Alipay public key PEM (PUBLIC KEY container).
 	AlipayPublicKey string
 }
 
-// RealAdapter 渠道名 → 适配器的运行时选择器。
+// RealAdapter runtime channel-name → adapter selector.
 type RealAdapter struct {
 	adapters map[string]ChannelAdapter
 }
 
-// NewRealAdapter 按配置构建已接入的真实渠道适配器；未配置渠道不入表。
+// NewRealAdapter builds the wired real-channel adapters from config;
+// unconfigured channels are not registered.
 func NewRealAdapter(cfg RealConfig) *RealAdapter {
 	a := &RealAdapter{adapters: map[string]ChannelAdapter{}}
 	if strings.TrimSpace(cfg.WechatPlatformCert) != "" {
@@ -36,7 +43,8 @@ func NewRealAdapter(cfg RealConfig) *RealAdapter {
 	return a
 }
 
-// For 返回渠道 name 对应的适配器；未接入/未知渠道回退 501 占位。
+// For returns the adapter for channel name; unwired/unknown channels fall
+// back to the 501 placeholder.
 func (a *RealAdapter) For(name string) ChannelAdapter {
 	if ad, ok := a.adapters[name]; ok {
 		return ad
@@ -44,7 +52,8 @@ func (a *RealAdapter) For(name string) ChannelAdapter {
 	return NewRealChannel(name)
 }
 
-// Has 报告渠道 name 是否已接入（注册了验签适配器）。
+// Has reports whether channel name is wired up (a verification adapter is
+// registered).
 func (a *RealAdapter) Has(name string) bool {
 	_, ok := a.adapters[name]
 	return ok

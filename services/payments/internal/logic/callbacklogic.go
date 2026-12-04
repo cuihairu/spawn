@@ -19,12 +19,16 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// CallbackLogic 渠道 S2S 回调：验签先于 body 解析（payment.md 安全边界 2）。
+// CallbackLogic channel S2S callback: signature verification precedes body
+// parsing (payment.md security boundary 2).
 //
-// 沙箱：X-Payment-Signature = HMAC-SHA256(sandboxSecret, rawBody)，与 Courier
-// teller 沙箱共享密钥，验签通过后原样转发（teller 再验一遍）。
-// 真实渠道：实现 ChannelAdapter 用原生验签（平台证书/RSA2），随后以共享
-// Courier 渠道密钥构造 HMAC 转发；未接入时返回 501，**不拿沙箱 HMAC 冒充**。
+// Sandbox: X-Payment-Signature = HMAC-SHA256(sandboxSecret, rawBody); the
+// secret is shared with the Courier teller sandbox, and after verification the
+// callback is forwarded as-is (teller verifies it again).
+// Real channels: the ChannelAdapter implementation performs native
+// verification (platform certificate / RSA2), then builds the HMAC with the
+// shared Courier channel secret for forwarding; when not connected it returns
+// 501 and **never passes sandbox HMAC off as a real channel**.
 type CallbackLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -39,83 +43,98 @@ func NewCallbackLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Callback
 	}
 }
 
-// Handle 处理渠道回调；channelName 选择适配器（sandbox / real）。
+// Handle processes a channel callback; channelName selects the adapter (sandbox / real).
 func (l *CallbackLogic) Handle(channelName string, rawBody []byte, signature string, meta map[string]string) error {
 	var adapter channel.ChannelAdapter
 	switch channelName {
 	case "sandbox":
 		adapter = l.svcCtx.Sandbox
 	default:
-		// 真实渠道按渠道名选已配置的适配器（GP-202）；未配置/未知渠道
-		// 回退 501 占位，绝不把沙箱 HMAC 当真实渠道验签。
+		// Real channels pick the configured adapter by channel name (GP-202);
+		// unconfigured/unknown channels fall back to the 501 placeholder and
+		// never treat sandbox HMAC as real-channel verification.
 		adapter = l.svcCtx.Real.For(channelName)
 	}
 	if err := adapter.VerifyNativeSignature(rawBody, signature, meta); err != nil {
 		l.Errorf("channel %s verify signature failed: %v", channelName, err)
 		if errors.Is(err, channel.ErrRealChannelNotConfigured) {
-			return newAPIError(http.StatusNotImplemented, "真实渠道未接入")
+			return newAPIError(http.StatusNotImplemented, "real channel not connected")
 		}
-		return newAPIError(http.StatusForbidden, "回调签名无效")
+		return newAPIError(http.StatusForbidden, "invalid callback signature")
 	}
-	// 构造 Courier 期望的 HMAC（沙箱 = 沙箱共享密钥；真实渠道 = 独立 Courier
-	// 渠道密钥重算，未配置即 fail-closed 绝不代发）
+	// Build the HMAC Courier expects (sandbox = sandbox shared secret; real
+	// channels = recompute with the dedicated Courier channel secret, failing
+	// closed when unconfigured and never signing on the channel's behalf)
 	expected, err := l.hmacCourier(channelName, rawBody)
 	if err != nil {
 		l.Errorf("courier channel secret not configured for %s: %v", channelName, err)
-		return newAPIError(http.StatusServiceUnavailable, "Courier 渠道密钥未配置")
+		return newAPIError(http.StatusServiceUnavailable, "Courier channel secret not configured")
 	}
-	// 转发 Courier 回调：网关 scope 中间件对 /v1/payments/* 含 callback 一律
-	// 要求 X-Courier-Game-Id / X-Courier-Env（缺失即 COMMON_INVALID_ARGUMENT），
-	// 而 callback 无 Bearer，归属只能由本服务按订单投影解析映射后提供
-	// （订单创建期已用同一解析校验，投影 game_id 为权威归属）。
+	// Forward the callback to Courier: the gateway scope middleware requires
+	// X-Courier-Game-Id / X-Courier-Env on every /v1/payments/* request
+	// including callbacks (missing = COMMON_INVALID_ARGUMENT); callbacks carry
+	// no Bearer token, so ownership can only be provided by this service after
+	// resolving the mapping from the order projection (order creation already
+	// validated the same mapping; the projection's game_id is the authoritative
+	// ownership).
 	gameID, env, err := l.resolveCourierScope(rawBody)
 	if err != nil {
 		l.Errorf("resolve courier scope for callback failed: %v", err)
-		return newAPIError(http.StatusBadGateway, "支付回调归属解析失败")
+		return newAPIError(http.StatusBadGateway, "failed to resolve payment callback ownership")
 	}
 	if err := l.svcCtx.Courier.ForwardCallback(rawBody, expected, gameID, env); err != nil {
 		l.Errorf("forward callback to courier failed: %v", err)
-		return newAPIError(http.StatusBadGateway, "转发支付回调失败")
+		return newAPIError(http.StatusBadGateway, "failed to forward payment callback")
 	}
-	// 订单投影 PAID（事实副本；状态值来自 Courier 接受回调后，非本服务推进）
+	// Project the order as PAID (factual copy; the status value comes from
+	// Courier accepting the callback, not advanced by this service)
 	l.projectPaid(rawBody)
-	// GP-402 经营分析：order_paid 事实事件（event_id 由订单号派生，重放幂等）
+	// GP-402 business analytics: order_paid fact event (event_id derived from
+	// the order id, idempotent under replay)
 	l.emitOrderPaid(rawBody)
-	// GP-305 券核销：订单关联的 locked 券 → used（幂等，无关联即 no-op）
+	// GP-305 coupon redemption: locked coupons linked to the order → used
+	// (idempotent; no linked coupons = no-op)
 	l.redeemOrderCoupons(rawBody)
-	// GP-302 活动奖励评估入队（促销服务未部署时行为不变）
+	// GP-302 enqueue promotion reward evaluation (behavior unchanged when the
+	// promotion service is not deployed)
 	l.enqueueRewardEvaluation(rawBody, channelName)
 	return nil
 }
 
-// resolveCourierScope 解析回调订单归属的 Courier scope：orderId → 订单投影
-// game_id → 映射（courier_game_id + env）。三处任一取不到即无法确定转发目标
-// scope，fail-closed 不转发——网关无 scope 恒 400，而推到错误游戏 scope 比
-// 拒收更糟。订单创建期已用同一解析校验过映射，故正常链路此处必成。
+// resolveCourierScope resolves the Courier scope owning the callback order:
+// orderId → order projection game_id → mapping (courier_game_id + env). If any
+// of the three hops fails, the forwarding target scope cannot be determined,
+// so it fails closed without forwarding — the gateway always returns 400
+// without a scope, and pushing to the wrong game scope is worse than
+// rejecting. Order creation already validated the mapping with the same
+// resolution, so the happy path always succeeds here.
 func (l *CallbackLogic) resolveCourierScope(rawBody []byte) (string, string, error) {
 	if l.svcCtx.ProjectionDB == nil || l.svcCtx.ScopeRes == nil {
-		return "", "", errors.New("回调归属解析未初始化")
+		return "", "", errors.New("callback ownership resolver not initialized")
 	}
 	orderID, _ := callbackOrderFields(rawBody)
 	if orderID == "" {
-		return "", "", errors.New("回调体缺 orderId")
+		return "", "", errors.New("callback body missing orderId")
 	}
 	proj, err := l.svcCtx.ProjectionDB.Get(orderID)
 	if err != nil {
-		return "", "", fmt.Errorf("查订单投影 %s: %w", orderID, err)
+		return "", "", fmt.Errorf("query order projection %s: %w", orderID, err)
 	}
 	scope, err := l.svcCtx.ScopeRes.Resolve(proj.GameId)
 	if err != nil {
-		return "", "", fmt.Errorf("查映射 game=%s: %w", proj.GameId, err)
+		return "", "", fmt.Errorf("query mapping game=%s: %w", proj.GameId, err)
 	}
 	return scope.CourierGameId, scope.Env, nil
 }
 
-// callbackOrderFields 从回调原始体提取订单号与支付时间：真实渠道回调体形状
-// 随渠道不同——sandbox/微信 v3 为 JSON（{"orderId","paidAt"}），支付宝异步
-// 通知为表单（orderId=...&paidAt=...）。JSON 解析失败回退表单解析（GP-202
-// 集成测试暴露：已接线的支付宝回调此前恒 502「回调体缺 orderId」）；两处
-// 都取不到即空串，由调用方按各自口径处理（fail-closed 或跳过）。
+// callbackOrderFields extracts the order id and paid time from the raw
+// callback body: real-channel callback bodies differ per channel —
+// sandbox/WeChat v3 use JSON ({"orderId","paidAt"}), Alipay async notifications
+// use form encoding (orderId=...&paidAt=...). JSON parse failure falls back to
+// form parsing (exposed by GP-202 integration testing: connected Alipay
+// callbacks previously always got 502 "callback body missing orderId"); if
+// neither yields a value the result is empty and the caller applies its own
+// policy (fail closed or skip).
 func callbackOrderFields(rawBody []byte) (orderID, paidAt string) {
 	var body struct {
 		OrderId string `json:"orderId"`
@@ -130,8 +149,10 @@ func callbackOrderFields(rawBody []byte) (orderID, paidAt string) {
 	return "", ""
 }
 
-// redeemOrderCoupons 从回调体解析 orderId 并核销关联券（locked → used）。
-// 解析失败仅记日志，不影响回调结果（券仍锁于订单，可经退款返还回收）。
+// redeemOrderCoupons parses the orderId from the callback body and redeems the
+// linked coupons (locked → used). Parse failures are only logged and do not
+// affect the callback result (coupons stay locked to the order and can be
+// recovered via refund clawback).
 func (l *CallbackLogic) redeemOrderCoupons(rawBody []byte) {
 	orderID, _ := callbackOrderFields(rawBody)
 	if orderID == "" {
@@ -142,8 +163,9 @@ func (l *CallbackLogic) redeemOrderCoupons(rawBody []byte) {
 	}
 }
 
-// projectPaid 从回调体解析 orderId 并投影 PAID（解析失败仅记日志，不影响
-// 回调结果——回调已幂等接受）。
+// projectPaid parses the orderId from the callback body and projects it as
+// PAID (parse failures are only logged and do not affect the callback result —
+// the callback has already been accepted idempotently).
 func (l *CallbackLogic) projectPaid(rawBody []byte) {
 	orderID, paidAt := callbackOrderFields(rawBody)
 	if orderID == "" {
@@ -155,10 +177,12 @@ func (l *CallbackLogic) projectPaid(rawBody []byte) {
 	}
 }
 
-// emitOrderPaid GP-402/F24：PAID 后向数据面板投 order_paid 事实事件。
-// 金额/游戏/账号一律取订单投影（交易事实），不由回调体携带；event_id 由
-// 订单号派生（"order_paid:<orderId>"），回调重放时数据面板按 UNIQUE 忽略。
-// 失败仅记日志（fire-and-forget，数据面板未部署时 Enabled=false 不拼装）。
+// emitOrderPaid GP-402/F24: emits the order_paid fact event to the data panel
+// after PAID. Amount/game/account always come from the order projection
+// (transactional fact), never from the callback body; event_id is derived from
+// the order id ("order_paid:<orderId>"), so the data panel ignores callback
+// replays via UNIQUE. Failures are only logged (fire-and-forget; when the data
+// panel is not deployed Enabled=false and nothing is assembled).
 func (l *CallbackLogic) emitOrderPaid(rawBody []byte) {
 	if !l.svcCtx.AnalyticsSvc.Enabled() {
 		return
@@ -185,9 +209,11 @@ func (l *CallbackLogic) emitOrderPaid(rawBody []byte) {
 	})
 }
 
-// enqueueRewardEvaluation GP-302：PAID 后按投影+发货账本事实入队（基础量
-// 为下单时服务端商品固化值）。失败仅记日志（队列扫描会兜底重投；未入队
-// 的极端场景由投影/账本事实可查，不阻塞回调）。
+// enqueueRewardEvaluation GP-302: after PAID, enqueues reward evaluation based
+// on projection + delivery ledger facts (base quantity is the server-fixed
+// product value captured at order time). Failures are only logged (the queue
+// scan retries as a fallback; the rare not-enqueued cases remain traceable via
+// projection/ledger facts and do not block the callback).
 func (l *CallbackLogic) enqueueRewardEvaluation(rawBody []byte, channelName string) {
 	if !l.svcCtx.PromotionBridge.Enabled() {
 		return
@@ -219,9 +245,11 @@ func (l *CallbackLogic) enqueueRewardEvaluation(rawBody []byte, channelName stri
 		PaidAt:       proj.PaidAt,
 		BaseQuantity: proj.BaseQuantity,
 	}
-	// GP-303 首充/累充事实：投影口径计算（首充=同账号同游戏无更早
-	// PAID/DELIVERED 订单；累充净额=PAID/DELIVERED 实付 − EXECUTED 退款）。
-	// 投影查询失败即 fail-closed 不入队（不推送错误事实；记日志可查）。
+	// GP-303 first-purchase/cumulative facts: computed from the projection
+	// (first purchase = no earlier PAID/DELIVERED order for the same account in
+	// the same game; cumulative net = PAID/DELIVERED paid amounts − EXECUTED
+	// refunds). Projection query failure fails closed without enqueueing (no
+	// wrong facts are pushed; the failure is logged for inspection).
 	firstPurchase, err := l.svcCtx.ProjectionDB.HasEarlierPaidOrder(proj.AccountId, proj.GameId, proj.OrderId)
 	if err != nil {
 		l.Errorf("first purchase fact order=%s failed: %v", proj.OrderId, err)
@@ -239,15 +267,19 @@ func (l *CallbackLogic) enqueueRewardEvaluation(rawBody []byte, channelName stri
 	}
 }
 
-// errCourierSecretMissing 真实渠道转发腿的 Courier 渠道密钥未配置（空）。
-// fail-closed：拒绝转发而非以沙箱密钥代发（F15 红线——沙箱密钥只属于
-// 沙箱渠道，真实渠道转发绝不用它签 HMAC）。
+// errCourierSecretMissing: the Courier channel secret for the real-channel
+// forwarding leg is not configured (empty). Fails closed: forwarding is
+// refused rather than signed with the sandbox secret (F15 red line — the
+// sandbox secret belongs only to the sandbox channel; real-channel forwarding
+// must never use it to sign the HMAC).
 var errCourierSecretMissing = errors.New("courier channel secret not configured")
 
-// hmacCourier 计算转发 Courier 的渠道 HMAC-SHA256：沙箱渠道用沙箱共享密钥
-// （沙箱 teller 同值装配）；真实渠道必须用独立 Courier 渠道密钥（与网关
-// COURIER_PAYMENTS_CHANNEL_SECRET 同值）——未配置即报错，由调用方
-// fail-closed 拒绝转发。
+// hmacCourier computes the channel HMAC-SHA256 forwarded to Courier: the
+// sandbox channel uses the sandbox shared secret (assembled with the same
+// value in the sandbox teller); real channels must use the dedicated Courier
+// channel secret (same value as the gateway's
+// COURIER_PAYMENTS_CHANNEL_SECRET) — unconfigured means error, and the caller
+// fails closed and refuses to forward.
 func (l *CallbackLogic) hmacCourier(channelName string, rawBody []byte) (string, error) {
 	secret := l.svcCtx.Config.Channel.SandboxSecret
 	if channelName != "sandbox" {
