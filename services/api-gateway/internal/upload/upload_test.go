@@ -57,20 +57,21 @@ func TestValidator_ParseToken_Invalid(t *testing.T) {
 	if _, err := v.ParseToken("not-a-token"); err == nil {
 		t.Fatal("ParseToken with garbage must error")
 	}
-	// 签名密钥不匹配
+	// Signature secret mismatch.
 	other := signToken(t, "wrong-secret", 1, "x", time.Hour)
 	if _, err := v.ParseToken(other); err == nil {
 		t.Fatal("ParseToken with wrong secret must error")
 	}
-	// 过期令牌
+	// Expired token.
 	expired := signToken(t, testSecret, 1, "x", -time.Hour)
 	if _, err := v.ParseToken(expired); err == nil {
 		t.Fatal("ParseToken with expired token must error")
 	}
 }
 
-// TestValidator_ParseToken_RejectsNonHMAC RSA 签名的令牌：密钥类型选择器
-// 拒绝非 HMAC 方法（与 user-service 口径一致的算法混淆防护）。
+// TestValidator_ParseToken_RejectsNonHMAC rejects an RSA-signed token: the key
+// type selector refuses non-HMAC methods (the same algorithm-confusion guard as
+// user-service).
 func TestValidator_ParseToken_RejectsNonHMAC(t *testing.T) {
 	v := NewValidator(testSecret)
 
@@ -91,15 +92,16 @@ func TestValidator_ParseToken_RejectsNonHMAC(t *testing.T) {
 	}
 
 	_, err = v.ParseToken(token)
-	if err == nil || !strings.Contains(err.Error(), "不支持的签名方法") {
-		t.Fatalf("err = %v, want 不支持的签名方法", err)
+	if err == nil || !strings.Contains(err.Error(), "unsupported signing method") {
+		t.Fatalf("err = %v, want unsupported signing method", err)
 	}
 }
 
 // --- Store.SaveImage ---
 
 func pngBody() []byte {
-	// 1x1 PNG 魔数 + 最小 IHDR（魔数检测只需前 8 字节）
+	// 1x1 PNG magic bytes plus a minimal IHDR (magic-byte detection only needs the
+	// first 8 bytes).
 	return []byte{
 		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
 		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -168,7 +170,7 @@ func TestStore_SaveImage_TooLarge(t *testing.T) {
 
 func TestStore_SaveImage_UnsupportedType(t *testing.T) {
 	s := &Store{Dir: t.TempDir(), MaxBytes: 1 << 20}
-	// 纯文本魔数不在白名单
+	// Plain text magic bytes are not in the allowlist.
 	body := []byte("this is plain text, not an image at all")
 
 	if _, err := s.SaveImage(multipartRequest(t, "file", "pic.png", body), "file"); err == nil {
@@ -176,8 +178,9 @@ func TestStore_SaveImage_UnsupportedType(t *testing.T) {
 	}
 }
 
-// TestStore_SaveImage_MkdirFails Dir 路径中间存在同名普通文件：
-// MkdirAll 无法建目录 → 「创建上传目录失败」。
+// TestStore_SaveImage_MkdirFails a regular file of the same name sits on the
+// way to Dir: MkdirAll cannot create the directory -> "failed to create upload
+// directory".
 func TestStore_SaveImage_MkdirFails(t *testing.T) {
 	base := t.TempDir()
 	blocker := filepath.Join(base, "f")
@@ -187,24 +190,25 @@ func TestStore_SaveImage_MkdirFails(t *testing.T) {
 	s := &Store{Dir: filepath.Join(blocker, "sub"), MaxBytes: 1 << 20}
 
 	_, err := s.SaveImage(multipartRequest(t, "file", "pic.png", pngBody()), "file")
-	if err == nil || !strings.Contains(err.Error(), "创建上传目录失败") {
-		t.Fatalf("err = %v, want 创建上传目录失败", err)
+	if err == nil || !strings.Contains(err.Error(), "failed to create upload directory") {
+		t.Fatalf("err = %v, want failed to create upload directory", err)
 	}
 }
 
-// TestStore_SaveImage_WriteFails 目录存在但只读：魔数检测通过后
-// OpenFile O_CREATE 失败 → 「写入上传文件失败」。
+// TestStore_SaveImage_WriteFails the directory exists but is read-only: after the
+// magic-byte check passes, OpenFile with O_CREATE fails -> "failed to write
+// upload file".
 func TestStore_SaveImage_WriteFails(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatalf("chmod dir: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) }) // 便于 TempDir 清理
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) }) // so TempDir cleanup works
 
 	s := &Store{Dir: dir, MaxBytes: 1 << 20}
 	_, err := s.SaveImage(multipartRequest(t, "file", "pic.png", pngBody()), "file")
-	if err == nil || !strings.Contains(err.Error(), "写入上传文件失败") {
-		t.Fatalf("err = %v, want 写入上传文件失败", err)
+	if err == nil || !strings.Contains(err.Error(), "failed to write upload file") {
+		t.Fatalf("err = %v, want failed to write upload file", err)
 	}
 }
 
@@ -217,18 +221,18 @@ func TestSafeResolve(t *testing.T) {
 	if got := SafeResolve(dir, name); got != filepath.Join(dir, name) {
 		t.Fatalf("valid name = %q, want %q", got, filepath.Join(dir, name))
 	}
-	// 路径遍历
+	// Path traversal.
 	if got := SafeResolve(dir, "../"+name); got != "" {
 		t.Fatalf("traversal = %q, want empty", got)
 	}
 	if got := SafeResolve(dir, "/etc/passwd"); got != "" {
 		t.Fatalf("absolute = %q, want empty", got)
 	}
-	// 非法扩展名
+	// Disallowed extension.
 	if got := SafeResolve(dir, strings.Repeat("a", 32)+".exe"); got != "" {
 		t.Fatalf("bad ext = %q, want empty", got)
 	}
-	// 非 32 位十六进制
+	// Not 32 hex chars.
 	if got := SafeResolve(dir, "short.png"); got != "" {
 		t.Fatalf("short name = %q, want empty", got)
 	}

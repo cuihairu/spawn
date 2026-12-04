@@ -16,8 +16,9 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 )
 
-// TestUserProxyRoutesPassthrough 真实 rest server + httptest 上游：
-// 验证注册路由、方法、路径、Bearer/请求体透传与响应体原样返回。
+// TestUserProxyRoutesPassthrough real rest server plus an httptest upstream:
+// verifies the register route's method, path, Bearer/body pass-through and the
+// verbatim response body.
 func TestUserProxyRoutesPassthrough(t *testing.T) {
 	type hit struct{ method, path, auth, body string }
 	var hits []hit
@@ -41,7 +42,8 @@ func TestUserProxyRoutesPassthrough(t *testing.T) {
 
 	l := startTestServer(t, serverCtx)
 
-	// 注册：信封响应原样透传（业务错误走 HTTP 200 + code != 200，客户端语义不变）
+	// Register: the envelope response passes through verbatim (business errors ride
+	// HTTP 200 + code != 200, client-side semantics unchanged).
 	resp, err := http.Post(l+"/auth/register", "application/json",
 		strings.NewReader(`{"username":"alice","email":"a@x.dev","password":"pw"}`))
 	if err != nil {
@@ -58,7 +60,7 @@ func TestUserProxyRoutesPassthrough(t *testing.T) {
 		t.Fatalf("register hit = %+v", last)
 	}
 
-	// 资料：Bearer 透传
+	// Profile: Bearer pass-through.
 	req, _ := http.NewRequest(http.MethodGet, l+"/users/7", nil)
 	req.Header.Set("Authorization", "Bearer gw-token")
 	profResp, err := http.DefaultClient.Do(req)
@@ -75,7 +77,8 @@ func TestUserProxyRoutesPassthrough(t *testing.T) {
 		t.Fatalf("profile hit = %+v", last)
 	}
 
-	// 匿名资料 → 上游 401 原样透传（App 的 401 统一跳转依赖状态码）
+	// Anonymous profile -> upstream 401 passes through verbatim (the app's
+	// unified redirect to login on 401 depends on the status code).
 	anonResp, err := http.Get(l + "/users/7")
 	if err != nil {
 		t.Fatalf("GET anon: %v", err)
@@ -86,7 +89,8 @@ func TestUserProxyRoutesPassthrough(t *testing.T) {
 	}
 }
 
-// TestRegisterUserProxyRoutesPanics 非法上游地址 → NewUpstream 失败 panic。
+// TestRegisterUserProxyRoutesPanics an illegal upstream URL -> NewUpstream
+// fails and panics.
 func TestRegisterUserProxyRoutesPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
@@ -113,7 +117,7 @@ func startTestServer(t *testing.T, serverCtx *svc.ServiceContext) string {
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		resp, err := http.Get(base + "/readyz") // 未注册路径：探活但不经代理
+		resp, err := http.Get(base + "/readyz") // unregistered path: liveness probe, not proxied
 		if err == nil {
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
