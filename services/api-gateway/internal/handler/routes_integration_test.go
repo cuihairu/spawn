@@ -112,10 +112,10 @@ func newUpstreamStubs(t *testing.T) *upstreamStubs {
 		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
 			if strings.Contains(string(body), `"username":"ghost"`) {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"用户名或密码错误"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"invalid username or password"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"code":200,"message":"登录成功","data":{"token":"gw-token","user_info":{"id":7,"username":"alice"}}}`))
+			_, _ = w.Write([]byte(`{"code":200,"message":"login successful","data":{"token":"gw-token","user_info":{"id":7,"username":"alice"}}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/auth/register":
 			if strings.Contains(string(body), `"username":"taken"`) {
 				// 业务失败走 HTTP 200 + 信封 code 409，客户端语义不变

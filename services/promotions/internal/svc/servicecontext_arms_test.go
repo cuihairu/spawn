@@ -97,7 +97,7 @@ func TestNewServiceContext_PanicArms(t *testing.T) {
 	// 空 JWT 密钥 → 拒绝
 	c, _ := baseCfg(t)
 	c.Auth.JWTSecret = " "
-	assertPanic(t, c, "JWT 密钥")
+	assertPanic(t, c, "JWT secret not configured")
 
 	// 库打不开（父路径是文件）→ panic
 	c2, path2 := baseCfg(t)

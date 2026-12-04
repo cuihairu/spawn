@@ -264,9 +264,10 @@ func TestRoutes_GiftPackTotalLimit(t *testing.T) {
 	claim(playerA, "t1", http.StatusOK)
 	claim(playerB, "t2", http.StatusOK)
 
-	// 5. 第三名玩家 → 409 礼包已领完（全量上限而非限领）
+	// 5. third player → 409 gift pack is fully claimed (total cap, not
+	// per-user limit)
 	body = claim(playerC, "t3", http.StatusConflict)
-	if !strings.Contains(body, "礼包已领完") {
+	if !strings.Contains(body, "gift pack is fully claimed") {
 		t.Fatalf("total cap conflict body=%s", body)
 	}
 

@@ -12,7 +12,8 @@ import (
 	"github.com/tappi/tappi/services/promotions/internal/svc"
 )
 
-// 平台侧辅助：角色权威在 game-catalog（/me），活动服务不复制角色数据。
+// Platform-side helpers: role authority lives in game-catalog (/me); the
+// promotions service does not duplicate role data.
 
 type platformClient struct {
 	base string
@@ -30,7 +31,8 @@ func catalogClient(svcCtx *svc.ServiceContext) *platformClient {
 	return newPlatformClient(svcCtx.Config.GameCatalog.BaseURL, svcCtx.Config.GameCatalog.Timeout)
 }
 
-// platformRole 经 game-catalog GET /me 读取平台角色（单一事实源）。
+// platformRole reads the platform role from game-catalog GET /me (single
+// source of truth).
 func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogClient(svcCtx).base+"/me", nil)
 	if err != nil {
@@ -60,14 +62,15 @@ func platformRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader st
 	return me.Role, nil
 }
 
-// requireAdminRole 管理面角色守卫：platform_admin/operator 放行，返回角色供审计。
+// requireAdminRole is the admin-surface role guard: platform_admin/operator
+// pass; returns the role for auditing.
 func requireAdminRole(ctx context.Context, svcCtx *svc.ServiceContext, authHeader string) (string, error) {
 	role, err := platformRole(ctx, svcCtx, authHeader)
 	if err != nil {
-		return "", newAPIError(http.StatusBadGateway, "角色服务不可用")
+		return "", newAPIError(http.StatusBadGateway, "role service unavailable")
 	}
 	if role != "platform_admin" && role != "operator" {
-		return "", newAPIError(http.StatusForbidden, "无权限执行该操作")
+		return "", newAPIError(http.StatusForbidden, "permission denied for this operation")
 	}
 	return role, nil
 }

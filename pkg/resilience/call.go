@@ -6,29 +6,33 @@ import (
 	"time"
 )
 
-// ErrBreakerOpen 熔断器处于开启状态时快速失败返回的错误。
+// ErrBreakerOpen is the error returned to fail fast while the circuit breaker is open.
 var ErrBreakerOpen = errors.New("circuit breaker open: fail fast")
 
-// CallOptions 调用循环可注入项（测试与消费方指标接线用）。
+// CallOptions holds the injectable pieces of the call loop (for tests and consumer metric wiring).
 type CallOptions struct {
-	// Retry 重试参数；零值按 1 次尝试处理。
+	// Retry is the retry configuration; the zero value means one attempt.
 	Retry RetryConfig
-	// Breaker 熔断器；nil = 不熔断（全部放行）。
+	// Breaker is the circuit breaker; nil = no breaking (everything is allowed).
 	Breaker *Breaker
-	// Sleep 退避休眠；nil = time.Sleep。
+	// Sleep is the backoff sleep; nil = time.Sleep.
 	Sleep func(time.Duration)
-	// OnResult 调用终态回调（success / breaker_open / 各类错误分类），
-	// 消费方接 Prometheus 计数等。
+	// OnResult is the final-outcome callback (success / breaker_open / the
+	// various error kinds), for consumers to hook up Prometheus counters and
+	// the like.
 	OnResult func(Result)
-	// OnRetry 发起重试前的回调。
+	// OnRetry is invoked just before a retry is started.
 	OnRetry func()
 }
 
-// Call 统一跨服务调用循环：熔断检查 → 单次调用 → 按错误分类决定
-// 重试/上报熔断 → 指数退避。原型为 content-service GetGameById 的调用环。
+// Call is the unified cross-service call loop: breaker check -> single call ->
+// retry/breaker reporting per error kind -> exponential backoff. The prototype
+// was the call loop of content-service GetGameById.
 //
-// once 发起单次真实调用，错误须为 *KindError（NewError/StatusKind 构造）
-// 才能参与重试与熔断分类；非 KindError 按未知错误处理（不重试、计入熔断）。
+// once performs a single real call; its error must be a *KindError (built via
+// NewError/StatusKind) to take part in retry and breaker classification;
+// non-KindError errors are treated as unknown errors (not retried, still
+// counted toward the breaker).
 func Call[T any](ctx context.Context, opts CallOptions, once func(context.Context) (T, error)) (T, error) {
 	opts.Retry = opts.Retry.Normalize()
 	if opts.Sleep == nil {
@@ -40,7 +44,7 @@ func Call[T any](ctx context.Context, opts CallOptions, once func(context.Contex
 		}
 	}
 
-	// 调用方上下文已不可用：直接失败，不触发重试或熔断。
+	// Caller context already unusable: fail immediately, no retry or breaker trip.
 	if err := ctx.Err(); err != nil {
 		record(ResultCanceled)
 		var zero T
@@ -49,7 +53,7 @@ func Call[T any](ctx context.Context, opts CallOptions, once func(context.Contex
 
 	var lastErr error
 	for attempt := 1; attempt <= opts.Retry.MaxAttempts; attempt++ {
-		// 熔断检查：open 时快速失败；half-open 时仅放行探测请求。
+		// Breaker check: fail fast while open; in half-open only the probe request is admitted.
 		if opts.Breaker != nil && !opts.Breaker.Allow() {
 			record(ResultBreakerOpen)
 			var zero T
@@ -79,7 +83,7 @@ func Call[T any](ctx context.Context, opts CallOptions, once func(context.Contex
 			opts.OnRetry()
 		}
 
-		// 退避期间上下文失效则放弃后续重试。
+		// If the context dies during backoff, give up on further retries.
 		if delay := opts.Retry.BackoffDelay(attempt); delay > 0 {
 			opts.Sleep(delay)
 		}
@@ -89,7 +93,7 @@ func Call[T any](ctx context.Context, opts CallOptions, once func(context.Contex
 			return zero, ctxErr
 		}
 	}
-	// 循环内所有分支均已 return，此处仅为编译完整性兜底。
+	// Every branch inside the loop already returned; this is only a compile-completeness fallback.
 	var zero T
 	return zero, lastErr
 }

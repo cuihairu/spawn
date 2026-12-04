@@ -1,15 +1,20 @@
 package model
 
-// GP-301 活动基础：活动配置 + 发布版本快照（F18）。
+// GP-301 activity foundation: activity config + publish version snapshots (F18).
 //
-// 活动生命周期：draft（草稿）→ published（已发布，版本快照落定）→
-// disabled（停用）→ revise（回草稿可改，下次发布新版本）。**每次发布生成
-// 不可变版本快照**（activity_versions.snapshot），运行时按 current_version
-// 引用，旧版本保留可回溯；发布后不可再改当前配置（须 revise 出新版本）。
+// Activity lifecycle: draft -> published (published, version snapshot
+// settled) -> disabled -> revise (back to draft for editing, the next publish
+// creates a new version). **Each publish produces an immutable version
+// snapshot** (activity_versions.snapshot); the runtime references it via
+// current_version and old versions are retained for traceability; once
+// published, the current config can no longer be edited (you must revise into
+// a new version).
 //
-// 服务端配置域（Spawn 拥有）：起止时间/时区、游戏/区服/渠道/人群、触发
-// 条件、限次、预算、叠加与奖励均以结构化配置存储；限次/预算的运行时扣减
-// 与倍率/优惠计算归 GP-302/303/305，本表只落配置与版本快照。
+// Server-owned config domain (owned by Spawn): start/end time and timezone,
+// game/server/channel/audience, trigger conditions, limits, budget, stacking
+// and rewards are all stored as structured config; runtime deduction of
+// limits/budget and multiplier/discount calculation belong to GP-302/303/305;
+// these tables persist only config and version snapshots.
 
 import (
 	"database/sql"
@@ -22,15 +27,16 @@ var (
 	ErrVersionNotFound  = errors.New("activity version not found")
 )
 
-// 活动状态。
+// Activity status.
 const (
 	ActivityStatusDraft     = "draft"
 	ActivityStatusPublished = "published"
 	ActivityStatusDisabled  = "disabled"
 )
 
-// Activity 活动配置（server_ids/audience/trigger/limits/rewards 为 JSON 文本，
-// 逻辑层负责 JSON 编解码；服务端配置域，不信任客户端金额/规则）。
+// Activity is the activity config (server_ids/audience/trigger/limits/rewards
+// are JSON text, encoded/decoded by the logic layer; server-owned config
+// domain, client-supplied amounts/rules are not trusted).
 type Activity struct {
 	Id             int64  `json:"id"`
 	Name           string `json:"name"`
@@ -39,9 +45,9 @@ type Activity struct {
 	Timezone       string `json:"timezone"`
 	StartAt        string `json:"start_at"`
 	EndAt          string `json:"end_at"`
-	ServerIds      string `json:"server_ids"` // JSON 数组；"" = 全部区服
-	Channel        string `json:"channel"`    // "" = 全部渠道
-	Audience       string `json:"audience"`   // JSON 人群标签
+	ServerIds      string `json:"server_ids"` // JSON array; "" = all servers
+	Channel        string `json:"channel"`    // "" = all channels
+	Audience       string `json:"audience"`   // JSON audience tags
 	TriggerSpec    string `json:"trigger_spec"`
 	LimitsSpec     string `json:"limits_spec"`
 	Stackable      bool   `json:"stackable"`
@@ -53,18 +59,18 @@ type Activity struct {
 	UpdatedAt      string `json:"updated_at"`
 }
 
-// ActivityVersion 发布版本快照（不可变；发布即启用）。
+// ActivityVersion is a publish version snapshot (immutable; live upon publish).
 type ActivityVersion struct {
 	Id          int64  `json:"id"`
 	ActivityId  int64  `json:"activity_id"`
 	Version     int64  `json:"version"`
-	Snapshot    string `json:"snapshot"` // 完整配置 JSON 快照
+	Snapshot    string `json:"snapshot"` // full config JSON snapshot
 	PublishedBy int64  `json:"published_by"`
 	PublishedAt string `json:"published_at"`
 	CreatedAt   string `json:"created_at"`
 }
 
-// ActivityModel 活动配置数据访问。
+// ActivityModel is the activity config data access.
 type ActivityModel struct {
 	db *sql.DB
 }
@@ -170,7 +176,7 @@ func (m *ActivityModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建活动表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create activity tables (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
@@ -186,7 +192,7 @@ func scanActivity(a *Activity) []any {
 		&a.CreatedBy, &a.CreatedAt, &a.UpdatedAt}
 }
 
-// Create 落活动草稿，回填 Id。
+// Create inserts an activity draft and backfills Id.
 func (m *ActivityModel) Create(a *Activity) error {
 	now := nowUTC()
 	a.CreatedAt, a.UpdatedAt = now, now
@@ -208,7 +214,8 @@ func (m *ActivityModel) Create(a *Activity) error {
 	return nil
 }
 
-// Update 更新活动配置（仅草稿；已发布/停用由逻辑层拒绝）。
+// Update updates the activity config (drafts only; published/disabled are
+// rejected by the logic layer).
 func (m *ActivityModel) Update(a *Activity) error {
 	_, err := m.db.Exec(
 		`UPDATE activities SET name = ?, game_id = ?, timezone = ?, start_at = ?, end_at = ?,
@@ -222,7 +229,8 @@ func (m *ActivityModel) Update(a *Activity) error {
 	return err
 }
 
-// PublishSnapshot 发布：落不可变版本快照并推进 current_version（事务原子）。
+// PublishSnapshot publishes: persists an immutable version snapshot and
+// advances current_version (atomic in one transaction).
 func (m *ActivityModel) PublishSnapshot(activityID, version int64, snapshot string, by int64) error {
 	tx, err := m.db.Begin()
 	if err != nil {
@@ -246,7 +254,7 @@ func (m *ActivityModel) PublishSnapshot(activityID, version int64, snapshot stri
 	return tx.Commit()
 }
 
-// SetStatus 更新状态（disable/revise）。
+// SetStatus updates the status (disable/revise).
 func (m *ActivityModel) SetStatus(activityID int64, status string) error {
 	_, err := m.db.Exec(
 		`UPDATE activities SET status = ?, updated_at = ? WHERE id = ?`,
@@ -267,7 +275,7 @@ func (m *ActivityModel) Get(id int64) (*Activity, error) {
 	return &a, nil
 }
 
-// List 活动列表（game_id/status 可筛，有界）。
+// List lists activities (filterable by game_id/status, bounded).
 func (m *ActivityModel) List(gameId, status string, limit, offset int) ([]*Activity, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -302,7 +310,7 @@ func (m *ActivityModel) List(gameId, status string, limit, offset int) ([]*Activ
 	return out, rows.Err()
 }
 
-// NextVersion 下一个发布版本号（1 起）。
+// NextVersion returns the next publish version number (starting at 1).
 func (m *ActivityModel) NextVersion(activityID int64) (int64, error) {
 	var max int64
 	err := m.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM activity_versions WHERE activity_id = ?`, activityID).Scan(&max)
@@ -312,7 +320,7 @@ func (m *ActivityModel) NextVersion(activityID int64) (int64, error) {
 	return max + 1, nil
 }
 
-// ListVersions 活动版本列表（新→旧）。
+// ListVersions lists activity versions (newest to oldest).
 func (m *ActivityModel) ListVersions(activityID int64) ([]*ActivityVersion, error) {
 	rows, err := m.db.Query(
 		`SELECT id, activity_id, version, snapshot, published_by, published_at, created_at
@@ -334,7 +342,7 @@ func (m *ActivityModel) ListVersions(activityID int64) ([]*ActivityVersion, erro
 	return out, rows.Err()
 }
 
-// GetVersion 取指定版本快照。
+// GetVersion fetches the snapshot of a specific version.
 func (m *ActivityModel) GetVersion(activityID, version int64) (*ActivityVersion, error) {
 	var v ActivityVersion
 	err := m.db.QueryRow(
@@ -351,7 +359,7 @@ func (m *ActivityModel) GetVersion(activityID, version int64) (*ActivityVersion,
 	return &v, nil
 }
 
-// HasSnapshots 该活动是否已发布过版本。
+// HasSnapshots reports whether the activity has ever published a version.
 func (m *ActivityModel) HasSnapshots(activityID int64) (bool, error) {
 	version, err := m.NextVersion(activityID)
 	if err != nil {
@@ -360,7 +368,8 @@ func (m *ActivityModel) HasSnapshots(activityID int64) (bool, error) {
 	return version > 1, nil
 }
 
-// ActivityAuditLog 活动配置操作审计（actor/action/detail/ip）。
+// ActivityAuditLog is an audit record of activity config operations
+// (actor/action/detail/ip).
 type ActivityAuditLog struct {
 	Id         int64  `json:"id"`
 	ActivityId int64  `json:"activity_id"`
@@ -372,7 +381,7 @@ type ActivityAuditLog struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-// LogAudit 写活动审计。
+// LogAudit writes an activity audit record.
 func (m *ActivityModel) LogAudit(log *ActivityAuditLog) error {
 	_, err := m.db.Exec(
 		`INSERT INTO activity_audit_logs (activity_id, actor_id, actor_role, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -381,7 +390,7 @@ func (m *ActivityModel) LogAudit(log *ActivityAuditLog) error {
 	return err
 }
 
-// ListAudit 活动审计列表（activityId 空 = 全部，有界）。
+// ListAudit lists activity audit records (empty activityId = all, bounded).
 func (m *ActivityModel) ListAudit(activityID int64, limit int) ([]*ActivityAuditLog, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -409,16 +418,18 @@ func (m *ActivityModel) ListAudit(activityID int64, limit int) ([]*ActivityAudit
 	return out, rows.Err()
 }
 
-// PublishedActivity 运行时命中用的发布活动（当前版本快照引用）。
+// PublishedActivity is a published activity for runtime matching (referencing
+// the current version snapshot).
 type PublishedActivity struct {
 	ActivityId int64  `json:"activity_id"`
 	Version    int64  `json:"version"`
-	Snapshot   string `json:"snapshot"` // 发布时点完整配置 JSON（不可变）
+	Snapshot   string `json:"snapshot"` // full config JSON at publish time (immutable)
 }
 
-// ListPublishedSnapshots 指定游戏的已发布活动及其当前版本快照（GP-302
-// 运行时按 current_version 引用快照匹配，不读可变草稿行——后改草稿不
-// 影响运行中版本）。
+// ListPublishedSnapshots returns the published activities of a game with
+// their current version snapshots (the GP-302 runtime matches against
+// snapshots referenced by current_version and never reads the mutable draft
+// row — later draft edits do not affect the running version).
 func (m *ActivityModel) ListPublishedSnapshots(gameID string) ([]PublishedActivity, error) {
 	rows, err := m.db.Query(
 		`SELECT a.id, v.version, v.snapshot

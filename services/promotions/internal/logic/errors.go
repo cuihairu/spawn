@@ -18,8 +18,8 @@ func newAPIError(code int, message string) error {
 	return &apiError{code: code, message: message}
 }
 
-// ErrorHandler 将 logic 层 apiError 渲染为真实 HTTP 状态；非 apiError 保持
-// go-zero 默认 400（参数解析等）。
+// ErrorHandler renders a logic-layer apiError as its real HTTP status;
+// non-apiError keeps go-zero's default 400 (param parsing, etc.).
 func ErrorHandler(_ context.Context, err error) (int, any) {
 	var apiErr *apiError
 	if errors.As(err, &apiErr) && apiErr != nil {

@@ -26,9 +26,10 @@ func main() {
 	}
 }
 
-// run 装配并启动 zRPC 服务；配置加载失败以错误返回（替代原先的 MustLoad panic），
-// 使 main 能以非零退出码结束。与其余服务的 main→run 模式一致。
-// 服务器启动后阻塞直至进程退出。
+// run assembles and starts the zRPC server; a config load failure is returned
+// as an error (replacing the previous MustLoad panic) so main can exit with a
+// non-zero code, consistent with the main->run pattern of the other services.
+// It blocks once the server has started, until the process exits.
 func run() error {
 	flag.Parse()
 

@@ -1,9 +1,12 @@
 package model
 
-// GP-302 奖励发放账本：按 (order_id, activity_id) 唯一——重复评估/重复事件
-// 不重复发放（幂等发奖）。行内保存订单与奖励快照（命中的活动版本、倍率
-// 语义、基础/额外/总量、目标与实付），后改活动不改变旧账本；活动退场后
-// 查询记录不丢。赠币不是现金收入，不进分成基数。
+// GP-302 reward grant ledger: unique by (order_id, activity_id) — repeated
+// evaluations/repeated events do not grant twice (idempotent granting). Each
+// row keeps an order and reward snapshot (matched activity version, multiplier
+// semantics, base/extra/total quantities, target and amount paid), so later
+// activity edits do not change old ledger rows; records survive queries after
+// the activity is retired. Bonus currency is not cash revenue and is not part
+// of the revenue-share base.
 
 import (
 	"database/sql"
@@ -13,18 +16,18 @@ import (
 
 const (
 	RewardStatusGranted = "granted"
-	RewardStatusRevoked = "revoked" // GP-303 退款后累充跌破档位撤销
+	RewardStatusRevoked = "revoked" // GP-303 revoked after a refund drops cumulative recharge below the milestone
 
-	// 规则类型（GP-302 multiplier / GP-303 first_purchase、cumulative_recharge）
+	// Rule types (GP-302 multiplier / GP-303 first_purchase, cumulative_recharge)
 	RuleTypeMultiplier    = "multiplier"
 	RuleTypeFirstPurchase = "first_purchase"
 	RuleTypeCumulative    = "cumulative_recharge"
 )
 
-// ErrRewardGrantNotFound 账本行不存在。
+// ErrRewardGrantNotFound means the ledger row does not exist.
 var ErrRewardGrantNotFound = errors.New("reward grant not found")
 
-// RewardGrant 奖励发放账本行。
+// RewardGrant is a reward grant ledger row.
 type RewardGrant struct {
 	Id              int64  `json:"id"`
 	OrderId         string `json:"order_id"`
@@ -40,30 +43,32 @@ type RewardGrant struct {
 	BaseQuantity    int64  `json:"base_quantity"`
 	ExtraQuantity   int64  `json:"extra_quantity"`
 	TotalQuantity   int64  `json:"total_quantity"`
-	RateMode        string `json:"rate_mode"` // total | extra（multiplier 专用）
+	RateMode        string `json:"rate_mode"` // total | extra (multiplier only)
 	RateBp          int64  `json:"rate_bp"`
-	// RuleType 规则类型（GP-302 multiplier / GP-303 first_purchase /
-	// cumulative_recharge）；Milestone 为累充档位序号（0 = 非档位发放）
+	// RuleType is the rule type (GP-302 multiplier / GP-303 first_purchase /
+	// cumulative_recharge); Milestone is the cumulative-recharge milestone index
+	// (0 = not a milestone grant)
 	RuleType  string `json:"rule_type"`
 	Milestone int64  `json:"milestone"`
 	Status    string `json:"status"`
-	Snapshot  string `json:"snapshot"` // 订单+奖励快照 JSON（调研 §5）
+	Snapshot  string `json:"snapshot"` // order + reward snapshot JSON (research §5)
 	GrantedAt string `json:"granted_at"`
 	CreatedAt string `json:"created_at"`
 }
 
-// RewardGrantModel 奖励发放账本。
+// RewardGrantModel is the reward grant ledger.
 type RewardGrantModel struct {
 	db *sql.DB
 }
 
-// NewRewardGrantModel 构造账本模型。
+// NewRewardGrantModel constructs the ledger model.
 func NewRewardGrantModel(db *sql.DB) *RewardGrantModel {
 	return &RewardGrantModel{db: db}
 }
 
-// CreateTables 建账本表（SQLite 先行、失败回 MySQL，与 GP-301 同款；
-// UNIQUE(order_id, activity_id) 是幂等发奖的锚点）。
+// CreateTables creates the ledger table (SQLite first, fall back to MySQL on
+// failure, same as GP-301; UNIQUE(order_id, activity_id) is the anchor of
+// idempotent granting).
 func (m *RewardGrantModel) CreateTables() error {
 	tables := []struct{ sqlite, mysql string }{
 		{
@@ -122,7 +127,7 @@ func (m *RewardGrantModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建奖励账本表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create reward grant table (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
@@ -139,8 +144,10 @@ func scanGrant(g *RewardGrant) []any {
 		&g.Status, &g.Snapshot, &g.GrantedAt, &g.CreatedAt}
 }
 
-// InsertGrant 幂等插入：UNIQUE 冲突视为已发放（created=false），不报错。
-// 先 SQLite INSERT OR IGNORE，语法错回 MySQL INSERT IGNORE（与对账单同款）。
+// InsertGrant inserts idempotently: a UNIQUE conflict is treated as already
+// granted (created=false), not an error. SQLite INSERT OR IGNORE first, fall
+// back to MySQL INSERT IGNORE on a syntax error (same pattern as the
+// reconciliation statement).
 func (m *RewardGrantModel) InsertGrant(g *RewardGrant) (bool, error) {
 	now := nowUTC()
 	g.CreatedAt = now
@@ -174,7 +181,8 @@ func (m *RewardGrantModel) InsertGrant(g *RewardGrant) (bool, error) {
 	return created > 0, nil
 }
 
-// GetGrant 取单条账本行（幂等重放时返回已发放事实）。
+// GetGrant fetches a single ledger row (idempotent replays return the
+// already-granted fact).
 func (m *RewardGrantModel) GetGrant(orderID string, activityID int64) (*RewardGrant, error) {
 	row := m.db.QueryRow(
 		`SELECT `+grantColumns+` FROM reward_grants WHERE order_id = ? AND activity_id = ?`,
@@ -189,7 +197,8 @@ func (m *RewardGrantModel) GetGrant(orderID string, activityID int64) (*RewardGr
 	return &g, nil
 }
 
-// ListGrants 管理面查询（全为可选过滤；有界 100 条，id 降序）。
+// ListGrants is the admin-side query (all filters optional; bounded to 100
+// rows, id descending).
 func (m *RewardGrantModel) ListGrants(activityID int64, orderID, gameID, accountID string) ([]RewardGrant, error) {
 	where, args := []string{"1=1"}, []any{}
 	if activityID > 0 {
@@ -226,7 +235,8 @@ func (m *RewardGrantModel) ListGrants(activityID int64, orderID, gameID, account
 	return out, rows.Err()
 }
 
-// CountGrantsByUser 单用户单活动已发放条数（per_user_count 限次消费）。
+// CountGrantsByUser counts granted rows for one user in one activity
+// (consumes the per_user_count limit).
 func (m *RewardGrantModel) CountGrantsByUser(activityID int64, accountID string) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -235,7 +245,8 @@ func (m *RewardGrantModel) CountGrantsByUser(activityID int64, accountID string)
 	return n, err
 }
 
-// CountGrantsByActivity 单活动已发放总条数（global_count 限次消费）。
+// CountGrantsByActivity counts total granted rows for one activity (consumes
+// the global_count limit).
 func (m *RewardGrantModel) CountGrantsByActivity(activityID int64) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -244,11 +255,14 @@ func (m *RewardGrantModel) CountGrantsByActivity(activityID int64) (int64, error
 	return n, err
 }
 
-// SumGrantedPaidCents 单活动已发放（未撤销）账本的订单实付合计（budget_cents
-// 预算消费记账）。**按去重订单号聚合**：同一订单可能命中本活动的多个档位/
-// 多个活动，活动效果口径是「发放所带动的订单实付」，同一订单只计一次
-// （与 GP-402/F24 的 reward_granted 事件金额口径一致）。撤销行不计入——
-// 退款后档位撤销即释放已占预算。
+// SumGrantedPaidCents sums order amounts paid in an activity's granted
+// (non-revoked) ledger (bookkeeping for budget_cents consumption).
+// **Aggregated over deduplicated order ids**: one order can hit multiple
+// milestones of this activity or multiple activities; the activity-effect
+// measure is "order payments driven by grants", counting each order once
+// (consistent with the reward_granted event amount basis of GP-402/F24).
+// Revoked rows are excluded — revoking a milestone after a refund releases
+// the budget it occupied.
 func (m *RewardGrantModel) SumGrantedPaidCents(activityID int64) (int64, error) {
 	var sum int64
 	err := m.db.QueryRow(
@@ -262,8 +276,9 @@ func (m *RewardGrantModel) SumGrantedPaidCents(activityID int64) (int64, error) 
 	return sum, err
 }
 
-// CountGrantsByUserRule 单用户单活动指定规则类型的已发放条数
-// （first_purchase 全局一次的判定依据）。
+// CountGrantsByUserRule counts granted rows of a given rule type for one user
+// in one activity (the basis for judging first_purchase's grant-once
+// globally rule).
 func (m *RewardGrantModel) CountGrantsByUserRule(activityID int64, accountID, ruleType string) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -272,7 +287,8 @@ func (m *RewardGrantModel) CountGrantsByUserRule(activityID int64, accountID, ru
 	return n, err
 }
 
-// ListGrantedCumulativeMilestones 单用户单活动累充已发放（未撤销）档位。
+// ListGrantedCumulativeMilestones lists one user's granted (non-revoked)
+// cumulative-recharge milestones in one activity.
 func (m *RewardGrantModel) ListGrantedCumulativeMilestones(activityID int64, accountID string) ([]RewardGrant, error) {
 	rows, err := m.db.Query(
 		`SELECT `+grantColumns+` FROM reward_grants
@@ -294,8 +310,10 @@ func (m *RewardGrantModel) ListGrantedCumulativeMilestones(activityID int64, acc
 	return out, rows.Err()
 }
 
-// MarkGrantRevoked 撤销发放（退款后累充跌破档位；快照保留原发放事实；
-// 账本行无 updated_at，撤销时间以 granted_at 原值 + 状态为准）。
+// MarkGrantRevoked revokes a grant (cumulative recharge dropped below the
+// milestone after a refund; the snapshot keeps the original grant fact; the
+// ledger row has no updated_at, so revocation time is inferred from the
+// original granted_at value plus the status).
 func (m *RewardGrantModel) MarkGrantRevoked(id int64) error {
 	_, err := m.db.Exec(
 		`UPDATE reward_grants SET status = ? WHERE id = ?`,

@@ -1,26 +1,35 @@
-// Command mock-game-server 是 Spawn 发货接缝（GP-203）的参考游戏服实现：
-// 沙箱走查此前用「宿主 python3 现写几十行 POST 恒 200」的临时桩（README
-// 口径），不验签、不幂等——与生产契约只差一个 200。本实现把契约固化成
-// 可运行的参考：真实游戏服团队按本文件逐条对照接入即可。
+// Command mock-game-server is the reference game server implementation for
+// Spawn's delivery seam (GP-203): sandbox walkthroughs previously used a
+// throwaway stub ("host-side python3, a few dozen lines, POST always returns
+// 200" per the README) with no signature verification and no idempotency -
+// just one 200 shy of the production contract. This implementation pins the
+// contract down as a runnable reference: a real game server team can
+// integrate by checking against this file item by item.
 //
-// 契约（payments services/payments/internal/delivery/dispatcher.go 出站面）：
-//   - POST {endpoint}（per-game 在 payments PUT /admin/games/:gameId/delivery
-//     配置的 URL + secret），Content-Type: application/json；
-//   - X-Game-Delivery-Signature = hex(HMAC-SHA256(secret, rawBody))，
-//     **验签先于解析**（payment.md 安全边界 2 同款纪律）；
-//   - 体：{"orderId","accountId","serverId","roleId","productId","skuId",
-//     "form","amountCents","currency"}；
-//   - 2xx = 发货成功（账本转 delivered）；非 2xx/不可达 = 失败，payments
-//     按指数退避重投——故本服务对**重复回调按 orderId 幂等**（互为兜底，
-//     幂等重放返 200 不重复发放，绝不 500 触发无意义重投）。
+// Contract (the outbound side of payments
+// services/payments/internal/delivery/dispatcher.go):
+//   - POST {endpoint} (the per-game URL + secret configured in payments
+//     PUT /admin/games/:gameId/delivery), Content-Type: application/json;
+//   - X-Game-Delivery-Signature = hex(HMAC-SHA256(secret, rawBody));
+//     **verify the signature before parsing** (same discipline as payment.md
+//     security boundary 2);
+//   - body: {"orderId","accountId","serverId","roleId","productId","skuId",
+//     "form","amountCents","currency"};
+//   - 2xx = delivery success (the ledger moves to delivered); non-2xx /
+//     unreachable = failure, and payments retries with exponential backoff -
+//     hence this service treats duplicate callbacks as **idempotent by
+//     orderId** (mutual safety net: an idempotent replay returns 200 without
+//     re-granting, never a 500 that would trigger pointless re-delivery).
 //
-// 环境变量：
+// Environment variables:
 //
-//	MOCK_GAME_ADDR    监听地址（缺省 :9020）
-//	MOCK_GAME_SECRET  发货验签密钥（与 payments 发货接口配置同值；
-//	                  **空 = fail-closed 恒 403**，启动期大声告警）
+//	MOCK_GAME_ADDR    listen address (default :9020)
+//	MOCK_GAME_SECRET  delivery signature verification secret (same value as
+//	                  configured on the payments delivery side; **empty =
+//	                  fail-closed, always 403**, loud warning at startup)
 //
-// 附加面（仅沙箱走查用，非契约）：GET /granted 回已发放订单列表。
+// Extra surface (sandbox walkthrough only, not part of the contract):
+// GET /granted returns the list of granted orders.
 package main
 
 import (
@@ -37,7 +46,8 @@ import (
 
 const maxBodyBytes = 1 << 20
 
-// granted 幂等账本：已发放的订单号（生产游戏服应落库而非内存）。
+// granted is the idempotency ledger: order IDs already granted (a production
+// game server should persist this instead of holding it in memory).
 var granted struct {
 	mu     sync.Mutex
 	orders map[string]bool
@@ -51,7 +61,8 @@ func secret() string {
 	return os.Getenv("MOCK_GAME_SECRET")
 }
 
-// verifySignature 验签先于解析：缺头/非 hex/不匹配一律 false。
+// verifySignature verifies before parsing: missing header / non-hex /
+// mismatch all return false.
 func verifySignature(raw []byte, sig string, key string) bool {
 	if sig == "" || key == "" {
 		return false
@@ -75,7 +86,8 @@ func handleDeliver(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	// 验签先于解析（契约红线）：失败恒 403，不回读 body 内容。
+	// Verify the signature before parsing (contract red line): failures always
+	// 403, never reading the body back.
 	key := secret()
 	if key == "" {
 		log.Println("deliver rejected: MOCK_GAME_SECRET not configured (fail-closed)")
@@ -103,7 +115,8 @@ func handleDeliver(w http.ResponseWriter, r *http.Request) {
 	granted.orders[body.OrderId] = true
 	granted.mu.Unlock()
 	if duplicate {
-		// 幂等重放：已发放不重复发放，仍 200（防止触发 payments 无意义重投）。
+		// Idempotent replay: already granted, do not grant again, still 200
+		// (avoids triggering a pointless payments re-delivery).
 		log.Printf("order %s replay: already granted, idempotent 200", body.OrderId)
 	} else {
 		log.Printf("order %s granted (account=%s server=%d role=%s sku=%s)",

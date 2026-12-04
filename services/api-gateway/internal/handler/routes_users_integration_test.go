@@ -58,7 +58,7 @@ func TestRoutes_LoginUpstreamFailure(t *testing.T) {
 	if got.status != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", got.status)
 	}
-	if got.json["code"] != float64(401) || got.json["message"] != "用户名或密码错误" {
+	if got.json["code"] != float64(401) || got.json["message"] != "invalid username or password" {
 		t.Fatalf("envelope = %#v", got.json)
 	}
 }

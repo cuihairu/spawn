@@ -9,11 +9,12 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// Open 打开接入域数据库：DSN 含 file:/ 走 SQLite（本地文件，零配置），
-// 否则 MySQL；与 game-catalog/payments 同款探测。
+// Open opens the access-domain database: a DSN containing file:/ uses SQLite
+// (local file, zero config), otherwise MySQL; same probing as
+// game-catalog/payments.
 func Open(dataSource string) (*sql.DB, error) {
 	if dataSource == "" {
-		return nil, fmt.Errorf("datasource 不能为空")
+		return nil, fmt.Errorf("datasource must not be empty")
 	}
 	driver, dsn := "sqlite3", dataSource
 	if !strings.Contains(dataSource, "file:") {
@@ -23,8 +24,9 @@ func Open(dataSource string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// SQLite 单写者：限制单连接串行化全部访问，防并发写触发 SQLITE_BUSY
-	//（P1-3 修复）；MySQL 由连接池并发（InnoDB 行锁）。
+	// SQLite has a single writer: restrict to one connection to serialize all
+	// access and prevent concurrent writes from triggering SQLITE_BUSY (P1-3
+	// fix); MySQL goes concurrent via the connection pool (InnoDB row locks).
 	if driver == "sqlite3" {
 		db.SetMaxOpenConns(1)
 	}

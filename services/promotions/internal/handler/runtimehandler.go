@@ -1,8 +1,11 @@
 package handler
 
-// GP-301 活动快照运行时消费（玩家侧/游戏服侧读取）：配置域此前只进不出，
-// 运营发布后无读取面。玩家侧公开读只出全体人群的展示摘要（预算不下发）；
-// 游戏服侧 S2S 返回完整快照（含人群/触发明细，按调用方玩家上下文消费）。
+// GP-301 activity snapshot runtime consumption (player-side / game-server-side
+// reads): the config domain was write-only before, leaving no read surface once
+// ops publish. The player side is a public read that returns only the
+// all-audience display summary (budgets are never sent); the game-server side
+// returns the full snapshot over S2S (with audience/targeting details, consumed
+// per the caller's player context).
 
 import (
 	"encoding/json"
@@ -19,8 +22,9 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// ListPlayerActivitiesHandler 玩家侧活动列表（公开读）：已发布 + 当前
-// 窗口内 + 人群为全体；定向活动不出现（fail-closed 不泄露触达面）。
+// ListPlayerActivitiesHandler is the player-side activity list (public read):
+// published + within the current window + all-audience; targeted activities do
+// not appear (fail-closed, no targeting surface leaked).
 func ListPlayerActivitiesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.RuntimeGamePathRequest
@@ -33,8 +37,9 @@ func ListPlayerActivitiesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// InternalListActivitiesHandler 游戏服侧活动快照（S2S 专用不进网关）：
-// X-Internal-Token 先于解析严格比对，未配置恒 403（fail-closed）。
+// InternalListActivitiesHandler is the game-server activity snapshot (S2S-only,
+// never routed through the gateway): X-Internal-Token is compared strictly
+// before parsing; an unset token always yields 403 (fail-closed).
 func InternalListActivitiesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("X-Internal-Token")
@@ -53,9 +58,11 @@ func InternalListActivitiesHandler(svcCtx *svc.ServiceContext) http.HandlerFunc 
 	}
 }
 
-// InternalPlayerActivityHandler GP-303 回流判定源上报（S2S 专用不进网关）：
-// courier-adapter 游戏会话签发成功后上报账号×游戏活跃事实。X-Internal-Token
-// 先于解析严格比对，未配置恒 403（fail-closed，与活动快照同款）。
+// InternalPlayerActivityHandler receives GP-303 returning-user source reports
+// (S2S-only, never routed through the gateway): courier-adapter reports the
+// account x game activity fact after a game session is issued. X-Internal-Token
+// is compared strictly before parsing; an unset token always yields 403
+// (fail-closed, same as the activity snapshot).
 func InternalPlayerActivityHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("X-Internal-Token")
@@ -66,12 +73,12 @@ func InternalPlayerActivityHandler(svcCtx *svc.ServiceContext) http.HandlerFunc 
 		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, fmt.Errorf("读取活跃上报失败: %w", err))
+			httpx.ErrorCtx(r.Context(), w, fmt.Errorf("read player activity report: %w", err))
 			return
 		}
 		var req types.InternalPlayerActivityRequest
 		if err := json.Unmarshal(body, &req); err != nil {
-			httpx.ErrorCtx(r.Context(), w, fmt.Errorf("活跃上报解析失败"))
+			httpx.ErrorCtx(r.Context(), w, fmt.Errorf("decode player activity report"))
 			return
 		}
 		if err := logic.RecordPlayerActivity(svcCtx, logx.WithContext(r.Context()), &req); err != nil {

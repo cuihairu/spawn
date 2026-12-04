@@ -1,10 +1,13 @@
 package logic
 
-// GP-302 倍率赠送评估：payments 在订单 PAID 后推送订单事实（S2S 签名），
-// 本服务按已发布版本快照匹配活动、按倍率语义（total/extra）服务端计算
-// 基础量/额外量/总量，落奖励账本（(order_id, activity_id) 唯一幂等）。
-// 基础量来自服务端商品配置随订单事实传入，不信任客户端；赠币不进分成
-// 基数（GP-205 实付口径不变）。
+// GP-302 multiplier reward evaluation: payments pushes the order fact after
+// the order is PAID (S2S signed); this service matches activities against
+// the published version snapshot, computes base/extra/total quantities on
+// the server per multiplier semantics (total/extra), and writes the reward
+// ledger ((order_id, activity_id) unique idempotency). The base quantity
+// comes from the server-side product config carried with the order fact,
+// the client is not trusted; granted currency does not enter the
+// revenue-share base (GP-205 paid-amount convention unchanged).
 
 import (
 	"context"
@@ -25,47 +28,48 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// 评估请求头：X-Reward-Signature = hex(HMAC-SHA256(secret, rawBody))；
-// 验签先于解析；未配置密钥 fail-closed（403，与 payments 发货接缝同款）。
+// Evaluation request header: X-Reward-Signature = hex(HMAC-SHA256(secret,
+// rawBody)); signature verification precedes parsing; missing secret is
+// fail-closed (403, same as the payments delivery seam).
 const rewardSignatureHeader = "X-Reward-Signature"
 
-// RewardLogic 奖励评估逻辑。
+// RewardLogic is the reward evaluation logic.
 type RewardLogic struct {
 	logx.Logger
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
 }
 
-// NewRewardLogic 构造。
+// NewRewardLogic constructs a RewardLogic.
 func NewRewardLogic(ctx context.Context, svcCtx *svc.ServiceContext) *RewardLogic {
 	return &RewardLogic{Logger: logx.WithContext(ctx), ctx: ctx, svcCtx: svcCtx}
 }
 
-// Evaluate 评估一笔订单的活动奖励（幂等：同订单重放返回已发放事实，
-// 不重复发放）。
+// Evaluate evaluates activity rewards for one order (idempotent: replaying
+// the same order returns the already-granted facts without granting again).
 func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardEvaluateResponse, error) {
 	secret := l.svcCtx.Config.Reward.Secret
 	if strings.TrimSpace(secret) == "" {
-		return nil, newAPIError(http.StatusForbidden, "奖励评估未配置密钥（fail-closed）")
+		return nil, newAPIError(http.StatusForbidden, "reward evaluation secret not configured (fail-closed)")
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(rawBody)
 	if !hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(strings.ToLower(strings.TrimSpace(signature)))) {
-		return nil, newAPIError(http.StatusForbidden, "评估签名无效")
+		return nil, newAPIError(http.StatusForbidden, "invalid evaluation signature")
 	}
 
 	var req types.RewardEvaluateRequest
 	if err := json.Unmarshal(rawBody, &req); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "评估请求解析失败")
+		return nil, newAPIError(http.StatusBadRequest, "failed to parse evaluation request")
 	}
 	if strings.TrimSpace(req.OrderId) == "" {
-		return nil, newAPIError(http.StatusBadRequest, "订单号不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "order id cannot be empty")
 	}
 	if strings.TrimSpace(req.GameId) == "" {
-		return nil, newAPIError(http.StatusBadRequest, "游戏归属不能为空")
+		return nil, newAPIError(http.StatusBadRequest, "game id cannot be empty")
 	}
 	if req.PaidCents < 0 || req.BaseQuantity < 0 {
-		return nil, newAPIError(http.StatusBadRequest, "实付金额/基础量不能为负")
+		return nil, newAPIError(http.StatusBadRequest, "paid amount/base quantity cannot be negative")
 	}
 	paidAt := strings.TrimSpace(req.PaidAt)
 	if paidAt == "" {
@@ -74,27 +78,30 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 
 	resp := &types.RewardEvaluateResponse{OrderId: req.OrderId}
 
-	// 命中：已发布版本快照（不读可变草稿行）。撤销通道按最新累充净额重算，
-	// 重放路径同样需要，故先加载。
+	// Hits: published version snapshots (mutable draft rows are not read).
+	// The revocation pass recomputes against the latest cumulative net
+	// amount, which the replay path also needs, so load first.
 	published, err := l.svcCtx.ActivityDB.ListPublishedSnapshots(req.GameId)
 	if err != nil {
 		l.Errorf("list published activities game=%s failed: %v", req.GameId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activities")
 	}
 
-	// 幂等重放：该订单已有账本行时直接返回已发放事实（不重复发放）
+	// Idempotent replay: when ledger rows already exist for this order,
+	// return the already-granted facts directly (no granting again)
 	existing, err := l.svcCtx.RewardDB.ListGrants(0, req.OrderId, "", "")
 	if err != nil {
 		l.Errorf("list grants order=%s failed: %v", req.OrderId, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询奖励账本失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query reward ledger")
 	}
 	if len(existing) > 0 {
 		resp.Replay = true
 		for i := range existing {
 			resp.Grants = append(resp.Grants, toGrantView(&existing[i]))
 		}
-		// 重放也要跑撤销通道（退款执行器 Requeue 的订单已有账本行，
-		// 撤销口径按最新累充净额重算）
+		// Replay also runs the revocation pass (orders requeued by the
+		// refund executor already have ledger rows; revocation is
+		// recomputed against the latest cumulative net amount)
 		revoked, err := l.revokeBelowThresholds(req, published)
 		if err != nil {
 			return nil, err
@@ -151,7 +158,8 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 			c.ExtraQuantity = spec.bonusQuantity(req.BaseQuantity)
 			cands = append(cands, &c)
 		case model.RuleTypeFirstPurchase:
-			// GP-303 首充：订单事实 first_purchase=true 才参与
+			// GP-303 first purchase: participates only when the order fact
+			// first_purchase=true
 			if !req.FirstPurchase {
 				continue
 			}
@@ -164,7 +172,8 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 			c.ExtraQuantity = spec.ExtraQuantity
 			cands = append(cands, &c)
 		case model.RuleTypeCumulative:
-			// GP-303 累充：净额达档每档一候选（Milestone=档位序号）
+			// GP-303 cumulative recharge: one candidate per reached
+			// threshold (Milestone = threshold index)
 			spec, err := ParseCumulativeSpec(rewards)
 			if err != nil || spec == nil {
 				continue
@@ -187,33 +196,38 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 		skipped[id] = reason
 	}
 	for _, w := range winners {
-		// 零赠送不落账本（无意义的空发放）
+		// Zero bonus is not written to the ledger (a meaningless empty grant)
 		if w.ExtraQuantity <= 0 {
 			skipped[w.ActivityId] = "zero-bonus"
 			continue
 		}
-		// GP-303 首充兜底（迟到事件双首充口径）：该账号该活动首充已发放
-		// 即跳过（先到先得，审计可查；由订单事实误判双 true 的极端场景兜底）
+		// GP-303 first purchase fallback (late-arriving duplicate first
+		// purchase basis): skip when first purchase was already granted for
+		// this account and activity (first come first served, auditable;
+		// covers the extreme case of the order fact misjudging double true)
 		if w.RuleType == model.RuleTypeFirstPurchase {
 			n, err := l.svcCtx.RewardDB.CountGrantsByUserRule(w.ActivityId, req.AccountId, model.RuleTypeFirstPurchase)
 			if err != nil {
 				l.Errorf("count first purchase grants activity=%d failed: %v", w.ActivityId, err)
-				return nil, newAPIError(http.StatusInternalServerError, "首充查询失败")
+				return nil, newAPIError(http.StatusInternalServerError, "failed to query first purchase grants")
 			}
 			if n > 0 {
 				skipped[w.ActivityId] = "first-purchase-already-granted"
 				continue
 			}
 		}
-		// GP-303 累充档位幂等是账号+活动+档位维度（非订单维度）：该账号
-		// 该活动该档位已有 granted 即跳过（跨订单不重复发放；撤销后可补发
-		// ——ListGrantedCumulativeMilestones 只返回 granted）。同一实例的扫描
-		// 循环串行消费，应用层检查无并发窗口。
+		// GP-303 cumulative recharge threshold idempotency is scoped to
+		// account + activity + threshold (not order scoped): skip when this
+		// threshold already has a granted row for this account and activity
+		// (no granting again across orders; can re-grant after revocation
+		// — ListGrantedCumulativeMilestones returns granted only). The scan
+		// loop within one instance is consumed serially, so the
+		// application-level check has no concurrency window.
 		if w.RuleType == model.RuleTypeCumulative {
 			already, err := l.svcCtx.RewardDB.ListGrantedCumulativeMilestones(w.ActivityId, req.AccountId)
 			if err != nil {
 				l.Errorf("list cumulative grants activity=%d failed: %v", w.ActivityId, err)
-				return nil, newAPIError(http.StatusInternalServerError, "累充账本查询失败")
+				return nil, newAPIError(http.StatusInternalServerError, "failed to query cumulative recharge ledger")
 			}
 			hit := false
 			for _, g := range already {
@@ -227,12 +241,13 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 				continue
 			}
 		}
-		// 限次消费（per_user_count / global_count；budget_cents 运行时扣减）
+		// Usage limit consumption (per_user_count / global_count;
+		// budget_cents is deducted at runtime)
 		if w.Limits.PerUserCount > 0 {
 			n, err := l.svcCtx.RewardDB.CountGrantsByUser(w.ActivityId, req.AccountId)
 			if err != nil {
 				l.Errorf("count user grants activity=%d failed: %v", w.ActivityId, err)
-				return nil, newAPIError(http.StatusInternalServerError, "限次查询失败")
+				return nil, newAPIError(http.StatusInternalServerError, "failed to query usage limits")
 			}
 			if n >= w.Limits.PerUserCount {
 				skipped[w.ActivityId] = "per-user-limit-reached"
@@ -243,21 +258,24 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 			n, err := l.svcCtx.RewardDB.CountGrantsByActivity(w.ActivityId)
 			if err != nil {
 				l.Errorf("count activity grants failed: %v", w.ActivityId, err)
-				return nil, newAPIError(http.StatusInternalServerError, "限次查询失败")
+				return nil, newAPIError(http.StatusInternalServerError, "failed to query usage limits")
 			}
 			if n >= w.Limits.GlobalCount {
 				skipped[w.ActivityId] = "global-limit-reached"
 				continue
 			}
 		}
-		// 预算消费（GP-301 limits.budget_cents 运行时扣减）：已发放账本的
-		// 去重订单实付合计 + 本单实付超过预算即跳过（预算耗尽）。累计净额
-		// 已发放档位被退款撤销时不再计入，即预算随之释放。
+		// Budget consumption (GP-301 limits.budget_cents deducted at
+		// runtime): skip when the deduplicated sum of paid amounts in the
+		// granted ledger + this order's paid amount exceeds the budget
+		// (budget exhausted). Granted thresholds on the cumulative net
+		// amount that were revoked by refunds no longer count, i.e. the
+		// budget is released accordingly.
 		if w.Limits.BudgetCents > 0 {
 			spent, err := l.svcCtx.RewardDB.SumGrantedPaidCents(w.ActivityId)
 			if err != nil {
 				l.Errorf("sum budget spent activity=%d failed: %v", w.ActivityId, err)
-				return nil, newAPIError(http.StatusInternalServerError, "预算查询失败")
+				return nil, newAPIError(http.StatusInternalServerError, "failed to query budget")
 			}
 			if spent+req.PaidCents > w.Limits.BudgetCents {
 				skipped[w.ActivityId] = "budget-exhausted"
@@ -283,30 +301,37 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 		created, err := l.svcCtx.RewardDB.InsertGrant(g)
 		if err != nil {
 			l.Errorf("insert grant order=%s activity=%d failed: %v", req.OrderId, w.ActivityId, err)
-			return nil, newAPIError(http.StatusInternalServerError, "落奖励账本失败")
+			return nil, newAPIError(http.StatusInternalServerError, "failed to write reward ledger")
 		}
 		if created {
 			resp.Grants = append(resp.Grants, toGrantView(g))
-			// GP-402/F24：发奖事实事件（活动效果聚合键）。event_id 由
-			// 订单+活动派生，评估重放只算一次；金额取订单事实（PaidCents），
-			// 故活动效果口径 = 该活动发放所对应订单实付合计（带动 GMV）。
+			// GP-402/F24: reward-granted fact event (activity impact
+			// aggregation key). event_id is derived from order + activity,
+			// so evaluation replays count only once; the amount is taken
+			// from the order fact (PaidCents), hence the activity impact
+			// basis = the sum of paid amounts of orders corresponding to
+			// this activity's grants (driven GMV).
 			l.emitRewardGranted(req, g)
 		} else if w.Milestone == 0 {
-			// 并发同订单重放：返回已落库事实（幂等）
+			// Concurrent same-order replay: return the persisted facts
+			// (idempotent)
 			row, err := l.svcCtx.RewardDB.GetGrant(req.OrderId, w.ActivityId)
 			if err != nil {
 				l.Errorf("get grant order=%s activity=%d failed: %v", req.OrderId, w.ActivityId, err)
-				return nil, newAPIError(http.StatusInternalServerError, "查询奖励账本失败")
+				return nil, newAPIError(http.StatusInternalServerError, "failed to query reward ledger")
 			}
 			resp.Grants = append(resp.Grants, toGrantView(row))
 		} else {
-			// 累充档位已被其他订单发放：本订单不重复发放
+			// Cumulative recharge threshold already granted by another
+			// order: do not grant again for this order
 			skipped[w.ActivityId] = "milestone-already-granted"
 		}
 	}
 
-	// GP-303 退款撤销通道：按推送的累充净额重算已发放档位，跌破即置
-	// revoked（快照保留原发放事实；不追溯撤销前的消耗）
+	// GP-303 refund revocation pass: recompute granted thresholds against
+	// the pushed cumulative net amount, set revoked when dropped below
+	// (the snapshot keeps the original grant facts; consumption before
+	// revocation is not traced back)
 	revoked, err := l.revokeBelowThresholds(req, published)
 	if err != nil {
 		return nil, err
@@ -325,11 +350,14 @@ func (l *RewardLogic) Evaluate(rawBody []byte, signature string) (*types.RewardE
 	return resp, nil
 }
 
-// playerSegment 计算该活动视角下的玩家人群标签。普通定向（audience.type
-// 非 returning）直接用评估请求携带的 audience_type；回流（GP-303）由本服务
-// 判定源计算：曾活跃且距上次活跃已缺席 >= 活动阈值 → "returning"，否则空
-// （缺省不带标签 = matchTarget fail-closed 不命中）。判定源缺记录/解析失败
-// 一律不命中（宁可少发不误发）。
+// playerSegment computes the player audience label from this activity's
+// perspective. Plain targeting (audience.type not returning) uses the
+// audience_type carried on the evaluation request directly; returning
+// (GP-303) is computed by this service's decision source: previously active
+// and absent for >= the activity threshold since last active → "returning",
+// otherwise empty (no label by default = matchTarget fail-closed, no hit).
+// Missing records/parse failures in the decision source never hit (prefer
+// under-granting over wrong grants).
 func (l *RewardLogic) playerSegment(cfg map[string]any, req types.RewardEvaluateRequest) string {
 	if t, _ := snapshotMap(cfg, "audience")["type"].(string); t != AudienceReturning {
 		return req.AudienceType
@@ -341,23 +369,25 @@ func (l *RewardLogic) playerSegment(cfg map[string]any, req types.RewardEvaluate
 	return label
 }
 
-// returningLabel 回流判定：账号×游戏活跃记录的上一次活跃时刻（report 时
-// previous=旧 last，故为「本次回流前」的最近活跃）距今 >= 阈值天 → 回流。
+// returningLabel decides returning: the last-active timestamp of the
+// account x game activity record (at report time previous = the old last,
+// i.e. the most recent activity "before this return") is >= threshold days
+// ago → returning.
 func (l *RewardLogic) returningLabel(accountID, gameID string, cfg map[string]any) (string, error) {
 	act, err := l.svcCtx.ActivityPlayer.GetPlayerActivity(accountID, gameID)
 	if err == model.ErrPlayerActivityNotFound {
-		return "", nil // 无任何历史记录 = 首见，不是回流
+		return "", nil // no history at all = first seen, not returning
 	}
 	if err != nil {
 		l.Errorf("get player activity account=%s game=%s failed: %v", accountID, gameID, err)
-		return "", newAPIError(http.StatusInternalServerError, "查询活跃记录失败")
+		return "", newAPIError(http.StatusInternalServerError, "failed to query player activity")
 	}
 	if strings.TrimSpace(act.PreviousActiveAt) == "" {
-		return "", nil // 只有一次活跃 = 尚未缺席过
+		return "", nil // only one activity record = never absent yet
 	}
 	prev, err := time.Parse(time.RFC3339Nano, act.PreviousActiveAt)
 	if err != nil {
-		return "", nil // 解析失败 fail-closed：不判回流
+		return "", nil // parse failure fail-closed: not returning
 	}
 	threshold := time.Duration(returningThresholdDays(cfg)) * 24 * time.Hour
 	if time.Since(prev) >= threshold {
@@ -366,10 +396,13 @@ func (l *RewardLogic) returningLabel(accountID, gameID string, cfg map[string]an
 	return "", nil
 }
 
-// emitRewardGranted GP-402/F24：向数据面板投 reward_granted 事实事件。
-// activity_id 是活动效果聚合键，金额取订单事实（req.PaidCents）：活动效果
-// = 该活动发放所对应订单实付合计（带动 GMV）。AccountId 为字符串，非数字
-// 账号按匿名处理（不影响活动效果笔数与 GMV）。fire-and-forget。
+// emitRewardGranted GP-402/F24: emits the reward_granted fact event to the
+// data panel. activity_id is the activity impact aggregation key, the
+// amount is taken from the order fact (req.PaidCents): activity impact =
+// the sum of paid amounts of orders corresponding to this activity's grants
+// (driven GMV). AccountId is a string; non-numeric accounts are treated as
+// anonymous (does not affect activity impact counts and GMV).
+// fire-and-forget.
 func (l *RewardLogic) emitRewardGranted(req types.RewardEvaluateRequest, g *model.RewardGrant) {
 	if l.svcCtx.AnalyticsSvc == nil || !l.svcCtx.AnalyticsSvc.Enabled() {
 		return
@@ -387,9 +420,12 @@ func (l *RewardLogic) emitRewardGranted(req types.RewardEvaluateRequest, g *mode
 	})
 }
 
-// revokeBelowThresholds GP-303 退款撤销：遍历该游戏全部已发布累充活动
-// （撤销是账号+游戏维度口径，不受当笔订单命中范围限制），累充净额跌破
-// 已发放档位即置 revoked（快照保留原发放事实；不追溯撤销前的消耗）。
+// revokeBelowThresholds GP-303 refund revocation: iterates all published
+// cumulative recharge activities of the game (revocation is scoped to
+// account + game, not limited to this order's hit set), sets revoked when
+// the cumulative net amount drops below a granted threshold (the snapshot
+// keeps the original grant facts; consumption before revocation is not
+// traced back).
 func (l *RewardLogic) revokeBelowThresholds(req types.RewardEvaluateRequest, published []model.PublishedActivity) ([]types.RewardGrantView, error) {
 	var revoked []types.RewardGrantView
 	for _, p := range published {
@@ -407,7 +443,7 @@ func (l *RewardLogic) revokeBelowThresholds(req types.RewardEvaluateRequest, pub
 		granted, err := l.svcCtx.RewardDB.ListGrantedCumulativeMilestones(p.ActivityId, req.AccountId)
 		if err != nil {
 			l.Errorf("list cumulative grants activity=%d failed: %v", p.ActivityId, err)
-			return nil, newAPIError(http.StatusInternalServerError, "累充账本查询失败")
+			return nil, newAPIError(http.StatusInternalServerError, "failed to query cumulative recharge ledger")
 		}
 		for i := range granted {
 			g := granted[i]
@@ -417,7 +453,7 @@ func (l *RewardLogic) revokeBelowThresholds(req types.RewardEvaluateRequest, pub
 			if req.CumulativeCents < spec.Thresholds[g.Milestone].Cents {
 				if err := l.svcCtx.RewardDB.MarkGrantRevoked(g.Id); err != nil {
 					l.Errorf("revoke grant id=%d failed: %v", g.Id, err)
-					return nil, newAPIError(http.StatusInternalServerError, "撤销发放失败")
+					return nil, newAPIError(http.StatusInternalServerError, "failed to revoke grant")
 				}
 				g.Status = model.RewardStatusRevoked
 				revoked = append(revoked, toGrantView(&g))
@@ -427,8 +463,9 @@ func (l *RewardLogic) revokeBelowThresholds(req types.RewardEvaluateRequest, pub
 	return revoked, nil
 }
 
-// buildGrantSnapshot 固化订单+奖励快照（命中的活动版本、规则语义、计算
-// 明细、目标）——后改活动/商品不改变旧账本。
+// buildGrantSnapshot freezes the order + reward snapshot (hit activity
+// version, rule semantics, computation details, target) — later activity/
+// product changes do not alter old ledger rows.
 func buildGrantSnapshot(req types.RewardEvaluateRequest, paidAt string, w *candidate) string {
 	rule := map[string]any{"type": w.RuleType}
 	computation := map[string]any{
@@ -474,7 +511,8 @@ func buildGrantSnapshot(req types.RewardEvaluateRequest, paidAt string, w *candi
 	return string(snap)
 }
 
-// ListGrants 管理面查询发放账本（角色经 /me 权威判定）。
+// ListGrants queries the grant ledger on the admin side (role resolved
+// authoritatively via /me).
 func (l *RewardLogic) ListGrants(req *types.RewardGrantListRequest, authHeader string) (*types.RewardGrantListResponse, error) {
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
 	if err != nil {
@@ -484,7 +522,7 @@ func (l *RewardLogic) ListGrants(req *types.RewardGrantListRequest, authHeader s
 	rows, err := l.svcCtx.RewardDB.ListGrants(req.ActivityId, req.OrderId, req.GameId, req.AccountId)
 	if err != nil {
 		l.Errorf("list reward grants failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询奖励账本失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query reward ledger")
 	}
 	views := make([]types.RewardGrantView, 0, len(rows))
 	for i := range rows {
@@ -515,7 +553,8 @@ func toGrantView(g *model.RewardGrant) types.RewardGrantView {
 	}
 }
 
-// audit 记评估审计（activity_id=0 的全局审计，detail 带订单可检索）。
+// audit records an evaluation audit (global audit with activity_id=0,
+// detail carries the order id for searchability).
 func (l *RewardLogic) audit(req types.RewardEvaluateRequest, action string, detail map[string]any) {
 	userID, ip := actor(l.ctx)
 	detail["order_id"] = req.OrderId

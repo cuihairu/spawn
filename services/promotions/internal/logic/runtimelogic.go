@@ -1,12 +1,17 @@
 package logic
 
-// GP-301 活动快照运行时消费接口（玩家侧/游戏服侧读取此前未建——配置域
-// 只进不出，运营发布后无读取面可消费）。运行时一律按**已发布版本快照**
-// 读取（current_version ⋈ activity_versions，不读可变草稿行，改草稿不影
-// 响运行中版本）；窗口按时刻判定（RFC3339 解析成时刻比较，跨时区偏移安
-// 全——字符串比较在 "+08:00" 与 "Z" 混存时不可靠；解析失败或倒挂的快照
-// 跳过不展示，fail-closed）；人群定向（audience.type 非 all）不出现在无
-// 玩家上下文的列表里（定向触达走奖励评估通道，不靠展示面泄露）。
+// GP-301 runtime consumption of activity snapshots (the player/game-server
+// read side did not exist before — the config domain was write-only, leaving
+// nothing to consume after ops published). Runtime always reads **published
+// version snapshots** (current_version ⋈ activity_versions; mutable draft
+// rows are never read, so editing a draft cannot affect the running version);
+// the window is judged as instants (RFC3339 parsed into times and compared,
+// safe across timezone offsets — string comparison is unreliable when
+// "+08:00" and "Z" mix; snapshots that fail to parse or are inverted are
+// skipped and not displayed, fail-closed); audience-targeted activities
+// (audience.type other than all) never appear in lists without player
+// context (targeted reach goes through the reward evaluation channel, not
+// leaked via the display surface).
 
 import (
 	"time"
@@ -17,9 +22,10 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// ListRuntimeActivities 玩家侧活动列表：该游戏已发布、当前窗口内、人群
-// 为全体（audience.type 空/all）的活动展示摘要。预算（budget_cents）为
-// 财务口径，不下发玩家侧。
+// ListRuntimeActivities is the player-facing activity list: display
+// summaries of the game's published, in-window, all-audience (audience.type
+// empty/all) activities. Budget (budget_cents) is a finance concern and is
+// not sent to players.
 func ListRuntimeActivities(svcCtx *svc.ServiceContext, l logx.Logger, gameID string, now time.Time) []types.RuntimeActivity {
 	published, err := svcCtx.ActivityDB.ListPublishedSnapshots(gameID)
 	if err != nil {
@@ -57,8 +63,10 @@ func ListRuntimeActivities(svcCtx *svc.ServiceContext, l logx.Logger, gameID str
 	return items
 }
 
-// ListRuntimeSnapshots 游戏服侧活动快照：同窗口判定，返回快照原文（含
-// 人群/触发明细的完整配置，供游戏服按自身玩家上下文消费）。
+// ListRuntimeSnapshots is the game-server-facing activity snapshot list:
+// same window judgment, returns the raw snapshot (the full config including
+// audience/trigger details, for the game server to consume with its own
+// player context).
 func ListRuntimeSnapshots(svcCtx *svc.ServiceContext, l logx.Logger, gameID string, now time.Time) []types.RuntimeSnapshot {
 	published, err := svcCtx.ActivityDB.ListPublishedSnapshots(gameID)
 	if err != nil {
@@ -84,8 +92,10 @@ func ListRuntimeSnapshots(svcCtx *svc.ServiceContext, l logx.Logger, gameID stri
 	return items
 }
 
-// runtimeWindowCovers 窗口按时刻判定：start ≤ now ≤ end（含头含尾，与
-// 评估通道 periodCovers 同口径，但比较在时刻域做，跨时区偏移安全）。
+// runtimeWindowCovers judges the window as instants: start ≤ now ≤ end
+// (inclusive on both ends, the same rule as the evaluation channel's
+// periodCovers, but compared in the time domain, safe across timezone
+// offsets).
 func runtimeWindowCovers(cfg map[string]any, now time.Time) bool {
 	start, err := time.Parse(time.RFC3339, snapshotString(cfg, "start_at"))
 	if err != nil {

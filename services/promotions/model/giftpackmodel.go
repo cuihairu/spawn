@@ -1,14 +1,19 @@
 package model
 
-// GP-304 礼包域：礼包展示（gift_packs 配置）、码库存（gift_pack_codes）、
-// 领取记录（gift_pack_claims，含 per_user 限领与幂等）。游戏内兑换边界：
-// 领取产生领取记录 +（码包）核销码；实际内容发放走游戏服接缝（GP-203
-// 同款签名回调）或 Courier /v1/cdk（Frozen v1，按账号+码幂等）——Courier
-// F62 已落地，但 Spawn→Courier cdk/mail 客户端接线为独立步骤，见 todo。
+// GP-304 gift pack domain: gift pack presentation (gift_packs config), code
+// inventory (gift_pack_codes), claim records (gift_pack_claims, with per_user
+// claim limits and idempotency). In-game redemption boundary: a claim produces
+// a claim record + (for code packs) a redemption code; actual content delivery
+// goes through the game-server seam (same signed callback as GP-203) or
+// Courier /v1/cdk (Frozen v1, idempotent by account+code) — Courier F62 has
+// landed, but wiring the Spawn->Courier cdk/mail client is a separate step,
+// see todo.
 //
-// 幂等/限领：UNIQUE(pack_id, account_id, request_id) 幂等锚（客户端幂等键，
-// 重提交返回既有领取不新增）；UNIQUE(pack_id, account_id, claim_index) 槽位
-// 锚——并发抢末位时唯一冲突即限领上限，不超额发放。
+// Idempotency/claim limits: UNIQUE(pack_id, account_id, request_id) is the
+// idempotency anchor (client idempotency key; resubmitting returns the
+// existing claim instead of adding one); UNIQUE(pack_id, account_id,
+// claim_index) is the slot anchor — when concurrent claims race for the last
+// slot, the unique conflict is the claim limit, so nothing is over-issued.
 
 import (
 	"database/sql"
@@ -24,7 +29,7 @@ var (
 	ErrGiftPackClaimTotalReached = errors.New("gift pack claim total limit reached")
 )
 
-// GiftPackStatus / CodeStatus / ClaimStatus 状态常量。
+// GiftPackStatus / CodeStatus / ClaimStatus status constants.
 const (
 	GiftPackStatusDraft     = "draft"
 	GiftPackStatusPublished = "published"
@@ -39,7 +44,7 @@ const (
 	ClaimStatusRevoked = "revoked"
 )
 
-// GiftPack 礼包配置（服务端配置域）。
+// GiftPack is the gift pack config (server-owned config domain).
 type GiftPack struct {
 	Id           int64  `json:"id"`
 	Name         string `json:"name"`
@@ -49,19 +54,19 @@ type GiftPack struct {
 	Timezone     string `json:"timezone"`
 	StartAt      string `json:"start_at"`
 	EndAt        string `json:"end_at"`
-	ServerIds    string `json:"server_ids"` // JSON 数组
+	ServerIds    string `json:"server_ids"` // JSON array
 	Channel      string `json:"channel"`
-	Audience     string `json:"audience"` // JSON 对象
+	Audience     string `json:"audience"` // JSON object
 	PerUserLimit int64  `json:"per_user_limit"`
-	TotalLimit   int64  `json:"total_limit"` // 全量领取上限（0=不限）
+	TotalLimit   int64  `json:"total_limit"` // total claim limit (0 = unlimited)
 	CodeRequired bool   `json:"code_required"`
-	Content      string `json:"content"` // JSON 对象（items 等）
+	Content      string `json:"content"` // JSON object (items etc.)
 	CreatedBy    int64  `json:"created_by"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
 }
 
-// GiftPackCode 核销码（码库存）。
+// GiftPackCode is a redemption code (code inventory).
 type GiftPackCode struct {
 	Id        int64  `json:"id"`
 	PackId    int64  `json:"pack_id"`
@@ -75,7 +80,7 @@ type GiftPackCode struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// GiftPackClaim 领取记录（限领槽位 + 幂等键）。
+// GiftPackClaim is a claim record (claim-limit slot + idempotency key).
 type GiftPackClaim struct {
 	Id         int64  `json:"id"`
 	PackId     int64  `json:"pack_id"`
@@ -90,7 +95,7 @@ type GiftPackClaim struct {
 	CreatedAt  string `json:"created_at"`
 }
 
-// GiftPackModel 礼包域数据访问（三表共用同一 db）。
+// GiftPackModel is the gift pack domain data access (three tables share one db).
 type GiftPackModel struct {
 	db *sql.DB
 }
@@ -209,7 +214,7 @@ func (m *GiftPackModel) CreateTables() error {
 	for _, t := range tables {
 		if _, err := m.db.Exec(t.sqlite); err != nil {
 			if _, err2 := m.db.Exec(t.mysql); err2 != nil {
-				return errors.New("创建礼包表失败（尝试了 SQLite 和 MySQL 格式）")
+				return errors.New("failed to create gift pack tables (tried both SQLite and MySQL forms)")
 			}
 		}
 	}
@@ -238,7 +243,7 @@ func scanGiftPackClaim(c *GiftPackClaim) []any {
 		&c.CodeId, &c.ClaimIndex, &c.RequestId, &c.Status, &c.CreatedAt}
 }
 
-// Create 建礼包（草稿）。回填自增 ID。
+// Create creates a gift pack (draft) and backfills the auto-increment ID.
 func (m *GiftPackModel) Create(p *GiftPack) error {
 	now := nowUTC()
 	p.CreatedAt, p.UpdatedAt = now, now
@@ -258,7 +263,7 @@ func (m *GiftPackModel) Create(p *GiftPack) error {
 	return nil
 }
 
-// Update 更新草稿配置（不改变 status/created_at）。
+// Update updates the draft config (does not change status/created_at).
 func (m *GiftPackModel) Update(p *GiftPack) error {
 	_, err := m.db.Exec(
 		`UPDATE gift_packs SET name=?, description=?, timezone=?, start_at=?, end_at=?, server_ids=?, channel=?, audience=?, per_user_limit=?, total_limit=?, code_required=?, content=?, updated_at=? WHERE id=?`,
@@ -268,7 +273,7 @@ func (m *GiftPackModel) Update(p *GiftPack) error {
 	return err
 }
 
-// SetStatus 状态迁移（publish/disable/revise）。
+// SetStatus transitions the status (publish/disable/revise).
 func (m *GiftPackModel) SetStatus(id int64, status string) error {
 	_, err := m.db.Exec(`UPDATE gift_packs SET status=?, updated_at=? WHERE id=?`, status, nowUTC(), id)
 	return err
@@ -287,7 +292,7 @@ func (m *GiftPackModel) Get(id int64) (*GiftPack, error) {
 	return &p, nil
 }
 
-// List 管理面列表（game_id/status 可筛，有界 100）。
+// List is the admin-side list (filterable by game_id/status, bounded to 100).
 func (m *GiftPackModel) List(gameID, status string, limit int) ([]*GiftPack, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
@@ -319,8 +324,9 @@ func (m *GiftPackModel) List(gameID, status string, limit int) ([]*GiftPack, err
 	return out, rows.Err()
 }
 
-// ListPublishedByGame 玩家侧可见礼包（已发布 + 起止覆盖 now；区服过滤在
-// 调用方按 server_ids JSON 判定，与活动匹配同口径）。
+// ListPublishedByGame lists the gift packs visible to players (published +
+// start/end covering now; server filtering is decided by the caller from the
+// server_ids JSON, same basis as activity matching).
 func (m *GiftPackModel) ListPublishedByGame(gameID, now string) ([]*GiftPack, error) {
 	rows, err := m.db.Query(
 		`SELECT `+giftPackColumns+` FROM gift_packs
@@ -341,9 +347,10 @@ func (m *GiftPackModel) ListPublishedByGame(gameID, now string) ([]*GiftPack, er
 	return out, rows.Err()
 }
 
-// ImportCodes 批量导入码库存（重复码忽略；返回新增/重复数）。
-// INSERT OR IGNORE / INSERT IGNORE 的 RowsAffected：SQLite 与 MySQL 对被忽略
-// 的重复行均返回 0，故 n==1 即新增。
+// ImportCodes bulk-imports code inventory (duplicate codes ignored; returns
+// added/duplicate counts). RowsAffected of INSERT OR IGNORE / INSERT IGNORE:
+// both SQLite and MySQL return 0 for ignored duplicate rows, so n==1 means
+// newly added.
 func (m *GiftPackModel) ImportCodes(packID int64, codes []string) (int, int, error) {
 	ok, dup := 0, 0
 	for _, c := range codes {
@@ -373,7 +380,7 @@ func (m *GiftPackModel) ImportCodes(packID int64, codes []string) (int, int, err
 	return ok, dup, nil
 }
 
-// ListCodes 码库存列表（status 可筛，有界 500）。
+// ListCodes lists the code inventory (filterable by status, bounded to 500).
 func (m *GiftPackModel) ListCodes(packID int64, status string, limit int) ([]*GiftPackCode, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 500
@@ -401,7 +408,8 @@ func (m *GiftPackModel) ListCodes(packID int64, status string, limit int) ([]*Gi
 	return out, rows.Err()
 }
 
-// CountAvailableCodes 可用码数（玩家侧库存展示与领完判定）。
+// CountAvailableCodes counts available codes (player-side inventory display
+// and sold-out detection).
 func (m *GiftPackModel) CountAvailableCodes(packID int64) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -410,8 +418,9 @@ func (m *GiftPackModel) CountAvailableCodes(packID int64) (int64, error) {
 	return n, err
 }
 
-// IssueCode 原子签发一个可用码（绑定账号与领取；并发安全：SELECT 可用码后
-// 条件 UPDATE，affected=0 说明被并发抢走则重试）。
+// IssueCode atomically issues one available code (bound to the account and
+// claim; concurrency-safe: SELECT an available code then conditional UPDATE;
+// affected=0 means it was grabbed concurrently, so retry).
 func (m *GiftPackModel) IssueCode(packID int64, accountID string, claimID int64, attempt int) (int64, string, error) {
 	var id int64
 	var code string
@@ -439,7 +448,8 @@ func (m *GiftPackModel) IssueCode(packID int64, accountID string, claimID int64,
 	return id, code, nil
 }
 
-// ReleaseCode 释放已签发但领取失败的码（并发/限额冲突时回滚）。
+// ReleaseCode releases a code that was issued but whose claim failed (rollback
+// on concurrency/limit conflicts).
 func (m *GiftPackModel) ReleaseCode(id int64) error {
 	_, err := m.db.Exec(
 		`UPDATE gift_pack_codes SET status=?, account_id='', claim_id=0, issued_at='' WHERE id=? AND status=?`,
@@ -447,7 +457,8 @@ func (m *GiftPackModel) ReleaseCode(id int64) error {
 	return err
 }
 
-// MarkCodeUsed 游戏服核销回调：issued → used（记录核销事实）。
+// MarkCodeUsed is the game-server redemption callback: issued -> used
+// (records the redemption fact).
 func (m *GiftPackModel) MarkCodeUsed(codeID int64) error {
 	res, err := m.db.Exec(
 		`UPDATE gift_pack_codes SET status=?, used_at=? WHERE id=? AND status=?`,
@@ -474,7 +485,8 @@ func (m *GiftPackModel) GetCode(id int64) (*GiftPackCode, error) {
 	return &c, nil
 }
 
-// CountClaims 该账号该礼包已领取次数（限领消费）。
+// CountClaims counts how many times this account has claimed this pack
+// (consumes the per-user claim limit).
 func (m *GiftPackModel) CountClaims(packID int64, accountID string) (int64, error) {
 	var n int64
 	err := m.db.QueryRow(
@@ -483,7 +495,8 @@ func (m *GiftPackModel) CountClaims(packID int64, accountID string) (int64, erro
 	return n, err
 }
 
-// GetClaimByRequest 幂等锚查询（同请求键重提交返回既有领取）。
+// GetClaimByRequest queries the idempotency anchor (resubmitting the same
+// request key returns the existing claim).
 func (m *GiftPackModel) GetClaimByRequest(packID int64, accountID, requestID string) (*GiftPackClaim, error) {
 	var c GiftPackClaim
 	err := m.db.QueryRow(
@@ -498,8 +511,9 @@ func (m *GiftPackModel) GetClaimByRequest(packID int64, accountID, requestID str
 	return &c, nil
 }
 
-// InsertClaim 落领取记录（槽位=现有数+1；唯一冲突交调用方处理幂等/限领）。
-// 回填自增 ID（供后续绑定签发码）。
+// InsertClaim inserts a claim record (slot = existing count + 1; unique
+// conflicts are left to the caller to handle for idempotency/claim limits).
+// Backfills the auto-increment ID (for binding the issued code afterwards).
 func (m *GiftPackModel) InsertClaim(c *GiftPackClaim) error {
 	c.CreatedAt = nowUTC()
 	res, err := m.db.Exec(
@@ -516,10 +530,12 @@ func (m *GiftPackModel) InsertClaim(c *GiftPackClaim) error {
 	return nil
 }
 
-// InsertClaimCapped 全量上限下的原子落领取：INSERT...SELECT 条件守卫
-// （当前已领总数 < totalLimit 才插入，单语句判定+写入，直发包并发不超额）。
-// affected=0 说明全量已领完。派生表种子 FROM (SELECT 1) 兼容 SQLite 与
-// MySQL 两方言同一语句。
+// InsertClaimCapped atomically inserts a claim under the total limit:
+// INSERT...SELECT with a conditional guard (inserts only when the current
+// total claim count < totalLimit; check and write in one statement, so
+// concurrent direct-issue packs cannot over-issue). affected=0 means the
+// total limit is exhausted. The derived-table seed FROM (SELECT 1) keeps the
+// same statement compatible with both the SQLite and MySQL dialects.
 func (m *GiftPackModel) InsertClaimCapped(c *GiftPackClaim, totalLimit int64) error {
 	c.CreatedAt = nowUTC()
 	res, err := m.db.Exec(
@@ -540,14 +556,14 @@ func (m *GiftPackModel) InsertClaimCapped(c *GiftPackClaim, totalLimit int64) er
 	return nil
 }
 
-// ReleaseClaim 领取失败回滚：删除该领取行（码包无码可发等场景，避免
-// 占用限领槽位）。
+// ReleaseClaim rolls back a failed claim: deletes the claim row (e.g. a code
+// pack with no codes left to issue), so it does not occupy a claim slot.
 func (m *GiftPackModel) ReleaseClaim(claimID int64) error {
 	_, err := m.db.Exec(`DELETE FROM gift_pack_claims WHERE id=? AND status=?`, claimID, ClaimStatusClaimed)
 	return err
 }
 
-// BindClaimCode 领取成功后再绑定签发的码。
+// BindClaimCode binds the issued code after the claim succeeds.
 func (m *GiftPackModel) BindClaimCode(claimID, codeID int64) error {
 	_, err := m.db.Exec(`UPDATE gift_pack_claims SET code_id=? WHERE id=?`, codeID, claimID)
 	return err
@@ -566,7 +582,7 @@ func (m *GiftPackModel) GetClaim(id int64) (*GiftPackClaim, error) {
 	return &c, nil
 }
 
-// ListClaimsByAccount 该账号领取记录（有界 100）。
+// ListClaimsByAccount lists the account's claim records (bounded to 100).
 func (m *GiftPackModel) ListClaimsByAccount(accountID string, limit int) ([]*GiftPackClaim, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
@@ -589,7 +605,8 @@ func (m *GiftPackModel) ListClaimsByAccount(accountID string, limit int) ([]*Gif
 	return out, rows.Err()
 }
 
-// ListClaims 管理面领取记录（pack_id/account_id 可筛，有界 100）。
+// ListClaims is the admin-side claim record list (filterable by
+// pack_id/account_id, bounded to 100).
 func (m *GiftPackModel) ListClaims(packID int64, accountID string, limit int) ([]*GiftPackClaim, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100

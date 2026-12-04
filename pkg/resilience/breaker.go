@@ -5,15 +5,15 @@ import (
 	"time"
 )
 
-// State 熔断器状态。
+// State is the circuit breaker state.
 type State int
 
 const (
-	// StateClosed 关闭：请求正常放行。
+	// StateClosed closed: requests pass through normally.
 	StateClosed State = iota
-	// StateHalfOpen 半开：冷却结束后放行单个探测请求。
+	// StateHalfOpen half-open: after the cooldown elapses, a single probe request is admitted.
 	StateHalfOpen
-	// StateOpen 开启：请求快速失败，不再发起真实调用。
+	// StateOpen open: requests fail fast and no real call is made.
 	StateOpen
 )
 
@@ -30,7 +30,7 @@ func (s State) String() string {
 	}
 }
 
-// MetricValue 状态的指标语义值：0=closed 1=half-open 2=open（gauge 口径）。
+// MetricValue returns the metric semantic value of the state: 0=closed 1=half-open 2=open (gauge convention).
 func (s State) MetricValue() float64 {
 	switch s {
 	case StateOpen:
@@ -42,14 +42,16 @@ func (s State) MetricValue() float64 {
 	}
 }
 
-// Breaker 基于连续失败次数的熔断器。
-// 连续失败达到 maxFailures 后进入 open；冷却 cooldown 后转 half-open，
-// half-open 仅放行一个探测请求——成功则恢复 closed，失败则重新 open。
-// 使用连续失败计数而非带时间窗口的失败率，等价于「窗口内失败率 100%」
-// 的确定性近似，便于精确测试与故障复现。
+// Breaker is a circuit breaker based on consecutive failure count.
+// After maxFailures consecutive failures it enters open; once the cooldown
+// elapses it transitions to half-open, where only one probe request is
+// admitted - success restores closed, failure re-opens it.
+// It uses a consecutive-failure count rather than a windowed failure rate,
+// which is equivalent to a deterministic approximation of "100% failure rate
+// within the window", making precise testing and failure reproduction easy.
 type Breaker struct {
 	mu sync.Mutex
-	// now 可注入时钟，便于测试推进冷却时间。
+	// now is an injectable clock, letting tests advance the cooldown.
 	now func() time.Time
 
 	maxFailures int
@@ -58,19 +60,20 @@ type Breaker struct {
 	state     State
 	failures  int
 	openSince time.Time
-	probing   bool // half-open 下是否已有探测请求在途
+	probing   bool // whether a probe request is already in flight while half-open
 
-	// onTransition 状态迁移回调（在锁外调用），用于导出指标等副作用。
+	// onTransition is the state transition callback (invoked outside the lock),
+	// used for side effects such as metric export.
 	onTransition func(from, to State)
 }
 
-// DefaultMaxFailures / DefaultCooldown 默认熔断参数（与 content-service 原型一致）。
+// DefaultMaxFailures / DefaultCooldown are the default circuit breaker parameters (matching the content-service prototype).
 const (
 	DefaultMaxFailures = 3
 	DefaultCooldown    = 5 * time.Second
 )
 
-// NewBreaker 创建熔断器，maxFailures < 1 时按 1 处理。
+// NewBreaker creates a circuit breaker; maxFailures < 1 is treated as 1.
 func NewBreaker(maxFailures int, cooldown time.Duration) *Breaker {
 	if maxFailures < 1 {
 		maxFailures = 1
@@ -86,30 +89,31 @@ func NewBreaker(maxFailures int, cooldown time.Duration) *Breaker {
 	}
 }
 
-// SetOnTransition 设置状态迁移回调（用于指标导出等副作用）。
+// SetOnTransition sets the state transition callback (for side effects such as metric export).
 func (b *Breaker) SetOnTransition(cb func(from, to State)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.onTransition = cb
 }
 
-// SetNow 注入时钟（测试推进冷却时间用）。
+// SetNow injects a clock (for tests to advance the cooldown).
 func (b *Breaker) SetNow(fn func() time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.now = fn
 }
 
-// State 返回当前状态（观测与测试断言用）。
+// State returns the current state (for observation and test assertions).
 func (b *Breaker) State() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.state
 }
 
-// Allow 判断是否允许发起请求。
-// open 且未过冷却期时拒绝；冷却结束后转入 half-open 并放行探测请求；
-// half-open 下已有探测在途时拒绝其余请求。
+// Allow reports whether a request may be made.
+// It rejects while open and before the cooldown elapses; once the cooldown
+// ends it transitions to half-open and admits a probe request; in half-open
+// it rejects all other requests while a probe is in flight.
 func (b *Breaker) Allow() bool {
 	b.mu.Lock()
 	prevState := b.state
@@ -125,7 +129,7 @@ func (b *Breaker) Allow() bool {
 			b.mu.Unlock()
 			return false
 		}
-		// 冷却结束：进入半开并放行一个探测请求。
+		// Cooldown elapsed: enter half-open and admit one probe request.
 		b.state = StateHalfOpen
 		b.probing = true
 		allowed = true
@@ -145,7 +149,7 @@ func (b *Breaker) Allow() bool {
 	return allowed
 }
 
-// Success 记录一次成功：closed 下复位连续失败计数；half-open 下恢复为 closed。
+// Success records a success: in closed it resets the consecutive failure count; in half-open it restores closed.
 func (b *Breaker) Success() {
 	b.mu.Lock()
 	prevState := b.state
@@ -165,8 +169,9 @@ func (b *Breaker) Success() {
 	}
 }
 
-// Failure 记录一次失败：closed 下累计连续失败，达到阈值转 open；
-// half-open 下探测失败直接转回 open。
+// Failure records a failure: in closed it accumulates consecutive failures and
+// transitions to open once the threshold is reached; in half-open a failed
+// probe transitions straight back to open.
 func (b *Breaker) Failure() {
 	b.mu.Lock()
 	prevState := b.state

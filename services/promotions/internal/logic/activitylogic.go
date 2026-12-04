@@ -1,12 +1,16 @@
 package logic
 
-// GP-301 活动基础：活动配置（状态/起止时间时区/游戏/区服/渠道/人群/触发
-// 条件/限次/预算/叠加/奖励）+ 发布版本快照（F18）。
+// GP-301 activity foundation: activity config (status/start-end time
+// timezone/game/server/channel/audience/trigger conditions/limits/budget/
+// stacking/rewards) + published version snapshot (F18).
 //
-// 生命周期：draft → published（版本快照落定）→ disabled → revise（回草稿）
-// → publish（新版本）。**发布生成不可变版本快照**，运行时按 current_version
-// 引用，旧版本保留可回溯；发布后不可改当前配置（须 revise 出新版本）。
-// 服务端配置域（不信任客户端可信金额/规则；倍率/优惠计算归 GP-302/303/305）。
+// Lifecycle: draft → published (version snapshot sealed) → disabled → revise
+// (back to draft) → publish (new version). **Publishing creates an immutable
+// version snapshot**; runtime reads it via current_version, old versions are
+// kept for traceability, and after publishing the current config cannot be
+// edited (must revise into a new version).
+// Server-side config domain (client-provided amounts/rules are not trusted;
+// multiplier/discount calculation belongs to GP-302/303/305).
 
 import (
 	"context"
@@ -23,7 +27,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// ActivityLogic 活动配置管理面。
+// ActivityLogic manages the activity config admin surface.
 type ActivityLogic struct {
 	logx.Logger
 	ctx    context.Context
@@ -50,39 +54,41 @@ func actor(ctx context.Context) (int64, string) {
 	return userID, ip
 }
 
-// validate 校验活动配置（服务端配置域，不信任客户端金额/规则）。
+// validate checks the activity config (server-side config domain, client
+// amounts/rules are not trusted).
 func validate(cfg *types.ActivityConfig) error {
 	if strings.TrimSpace(cfg.Name) == "" {
-		return newAPIError(http.StatusBadRequest, "活动名不能为空")
+		return newAPIError(http.StatusBadRequest, "activity name is required")
 	}
 	if strings.TrimSpace(cfg.GameId) == "" {
-		return newAPIError(http.StatusBadRequest, "游戏归属不能为空")
+		return newAPIError(http.StatusBadRequest, "game_id is required")
 	}
 	if strings.TrimSpace(cfg.Timezone) == "" {
-		return newAPIError(http.StatusBadRequest, "时区不能为空")
+		return newAPIError(http.StatusBadRequest, "timezone is required")
 	}
 	start, end := strings.TrimSpace(cfg.StartAt), strings.TrimSpace(cfg.EndAt)
 	if start == "" || end == "" {
-		return newAPIError(http.StatusBadRequest, "起止时间不能为空")
+		return newAPIError(http.StatusBadRequest, "start and end times are required")
 	}
 	if start > end {
-		return newAPIError(http.StatusBadRequest, "开始时间不能晚于结束时间")
+		return newAPIError(http.StatusBadRequest, "start time must not be after end time")
 	}
 	for _, s := range cfg.ServerIds {
 		if s <= 0 {
-			return newAPIError(http.StatusBadRequest, "区服标识必须为正整数")
+			return newAPIError(http.StatusBadRequest, "server ids must be positive integers")
 		}
 	}
 	if cfg.Limits != nil {
 		if v, ok := cfg.Limits["budget_cents"]; ok {
 			if cents, ok := v.(float64); ok && cents < 0 {
-				return newAPIError(http.StatusBadRequest, "预算不能为负")
+				return newAPIError(http.StatusBadRequest, "budget must not be negative")
 			}
 		}
 	}
-	// GP-302/303 奖励规格：multiplier（语义显式 total/extra）、
-	// first_purchase、cumulative_recharge（档位升序）草稿即校验，发布快照
-	// 与运行时共用同一口径；未知 type 拒绝（运行时只认这三类）
+	// GP-302/303 reward specs: multiplier (explicit total/extra semantics),
+	// first_purchase, cumulative_recharge (tiers ascending) are validated at
+	// draft time; the published snapshot and runtime share the same rules;
+	// unknown types are rejected (runtime only knows these three)
 	if len(cfg.Rewards) > 0 {
 		t, _ := cfg.Rewards["type"].(string)
 		switch t {
@@ -99,17 +105,18 @@ func validate(cfg *types.ActivityConfig) error {
 				return err
 			}
 		default:
-			return newAPIError(http.StatusBadRequest, "奖励类型须为 multiplier/first_purchase/cumulative_recharge")
+			return newAPIError(http.StatusBadRequest, "rewards type must be multiplier/first_purchase/cumulative_recharge")
 		}
 	}
-	// GP-303 回流人群配置草稿即校验（类型白名单 + 阈值 1..3650，缺省 30）
+	// GP-303 returning-player audience config is validated at draft time
+	// (type whitelist + threshold 1..3650, default 30)
 	if err := validateAudience(cfg.Audience); err != nil {
 		return err
 	}
 	return nil
 }
 
-// Create 建活动（落草稿）。
+// Create creates an activity (stored as draft).
 func (l *ActivityLogic) Create(req *types.CreateActivityRequest, authHeader string) (*types.ActivityResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -126,29 +133,30 @@ func (l *ActivityLogic) Create(req *types.CreateActivityRequest, authHeader stri
 		CreatedBy: userID,
 	}
 	if a.ServerIds, err = marshalInts(req.ServerIds); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "区服配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid server_ids config")
 	}
 	if a.Audience, err = marshalJSON(req.Audience); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "人群配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid audience config")
 	}
 	if a.TriggerSpec, err = marshalJSON(req.Trigger); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "触发条件不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid trigger config")
 	}
 	if a.LimitsSpec, err = marshalJSON(req.Limits); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "限次配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid limits config")
 	}
 	if a.RewardsSpec, err = marshalJSON(req.Rewards); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "奖励配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid rewards config")
 	}
 	if err := l.svcCtx.ActivityDB.Create(a); err != nil {
 		l.Errorf("create activity failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "创建活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to create activity")
 	}
 	l.audit(a.Id, userID, role, "activity_create", ip, map[string]any{"name": a.Name, "game_id": a.GameId})
 	return &types.ActivityResponse{Activity: toView(a)}, nil
 }
 
-// Update 更新活动配置（仅草稿；已发布/停用需 revise 出新版本）。
+// Update updates the activity config (drafts only; published/disabled ones
+// must revise into a new version).
 func (l *ActivityLogic) Update(req *types.UpdateActivityRequest, authHeader string) (*types.ActivityResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -160,14 +168,14 @@ func (l *ActivityLogic) Update(req *types.UpdateActivityRequest, authHeader stri
 	}
 	existing, err := l.svcCtx.ActivityDB.Get(req.Id)
 	if errors.Is(err, model.ErrActivityNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "活动不存在")
+		return nil, newAPIError(http.StatusNotFound, "activity not found")
 	}
 	if err != nil {
 		l.Errorf("get activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activity")
 	}
 	if existing.Status != model.ActivityStatusDraft {
-		return nil, newAPIError(http.StatusConflict, "仅草稿可编辑（已发布/停用请先 revise）")
+		return nil, newAPIError(http.StatusConflict, "only drafts can be edited (published/disabled activities must revise first)")
 	}
 	a := &model.Activity{
 		Id: req.Id, Name: req.Name, GameId: req.GameId, Status: model.ActivityStatusDraft,
@@ -175,30 +183,30 @@ func (l *ActivityLogic) Update(req *types.UpdateActivityRequest, authHeader stri
 		Channel: req.Channel, Stackable: req.Stackable, StackGroup: req.StackGroup,
 	}
 	if a.ServerIds, err = marshalInts(req.ServerIds); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "区服配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid server_ids config")
 	}
 	if a.Audience, err = marshalJSON(req.Audience); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "人群配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid audience config")
 	}
 	if a.TriggerSpec, err = marshalJSON(req.Trigger); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "触发条件不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid trigger config")
 	}
 	if a.LimitsSpec, err = marshalJSON(req.Limits); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "限次配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid limits config")
 	}
 	if a.RewardsSpec, err = marshalJSON(req.Rewards); err != nil {
-		return nil, newAPIError(http.StatusBadRequest, "奖励配置不合法")
+		return nil, newAPIError(http.StatusBadRequest, "invalid rewards config")
 	}
 	if err := l.svcCtx.ActivityDB.Update(a); err != nil {
 		l.Errorf("update activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "更新活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to update activity")
 	}
 	got, _ := l.svcCtx.ActivityDB.Get(req.Id)
 	l.audit(req.Id, userID, role, "activity_update", ip, map[string]any{"name": a.Name})
 	return &types.ActivityResponse{Activity: toView(got)}, nil
 }
 
-// Publish 发布：落不可变版本快照并推进 current_version。
+// Publish seals an immutable version snapshot and advances current_version.
 func (l *ActivityLogic) Publish(req *types.ActivityPathRequest, authHeader string) (*types.ActivityResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -207,19 +215,19 @@ func (l *ActivityLogic) Publish(req *types.ActivityPathRequest, authHeader strin
 	}
 	a, err := l.svcCtx.ActivityDB.Get(req.Id)
 	if errors.Is(err, model.ErrActivityNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "活动不存在")
+		return nil, newAPIError(http.StatusNotFound, "activity not found")
 	}
 	if err != nil {
 		l.Errorf("get activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activity")
 	}
 	if a.Status != model.ActivityStatusDraft {
-		return nil, newAPIError(http.StatusConflict, "仅草稿可发布（已发布请先 disable 或 revise）")
+		return nil, newAPIError(http.StatusConflict, "only drafts can be published (published ones must disable or revise first)")
 	}
 	version, err := l.svcCtx.ActivityDB.NextVersion(req.Id)
 	if err != nil {
 		l.Errorf("next version %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "生成版本失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to generate version")
 	}
 	snapshot, _ := json.Marshal(map[string]any{
 		"name": a.Name, "game_id": a.GameId, "timezone": a.Timezone,
@@ -231,18 +239,22 @@ func (l *ActivityLogic) Publish(req *types.ActivityPathRequest, authHeader strin
 	})
 	if err := l.svcCtx.ActivityDB.PublishSnapshot(req.Id, version, string(snapshot), userID); err != nil {
 		l.Errorf("publish activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "发布活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to publish activity")
 	}
 	got, _ := l.svcCtx.ActivityDB.Get(req.Id)
 	l.audit(req.Id, userID, role, "activity_publish", ip, map[string]any{"version": version})
-	// GP-306 活动消息触发：发布后向该游戏预约人群扇出通知。fire-and-forget
-	// （通知失败仅记日志，不影响发布结果）；受众/投递未配置时整体跳过。
+	// GP-306 activity message trigger: after publishing, fan out a
+	// notification to the game's reservation audience. Fire-and-forget
+	// (notification failures are only logged, never fail the publish);
+	// skipped entirely when audience/delivery is not configured.
 	l.notifyActivityPublished(got)
 	return &types.ActivityResponse{Activity: toView(got)}, nil
 }
 
-// notifyActivityPublished GP-306 活动消息：受众 = game-catalog 预约人群
-// （单一预约体系同时供开服提醒/版本通知/活动消息）；0 人或查询失败静默降级。
+// notifyActivityPublished sends the GP-306 activity message: audience = the
+// game-catalog reservation population (one reservation system also serves
+// server-launch reminders/version notices); zero users or a lookup failure
+// degrades silently.
 func (l *ActivityLogic) notifyActivityPublished(a *model.Activity) {
 	if !l.svcCtx.Notify.Enabled() || a == nil || a.GameId == "" {
 		return
@@ -259,11 +271,11 @@ func (l *ActivityLogic) notifyActivityPublished(a *model.Activity) {
 		UserIds:  userIDs,
 		Type:     "game_activity",
 		TargetId: a.Id,
-		Content:  "您预约的游戏有新活动「" + a.Name + "」，快来参与吧",
+		Content:  "您预约的游戏有新活动「" + a.Name + "」，快来参与吧", // i18n-keep
 	})
 }
 
-// Disable 停用（仅已发布）。
+// Disable disables the activity (published only).
 func (l *ActivityLogic) Disable(req *types.ActivityPathRequest, authHeader string) (*types.ActivityResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -272,25 +284,26 @@ func (l *ActivityLogic) Disable(req *types.ActivityPathRequest, authHeader strin
 	}
 	a, err := l.svcCtx.ActivityDB.Get(req.Id)
 	if errors.Is(err, model.ErrActivityNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "活动不存在")
+		return nil, newAPIError(http.StatusNotFound, "activity not found")
 	}
 	if err != nil {
 		l.Errorf("get activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activity")
 	}
 	if a.Status != model.ActivityStatusPublished {
-		return nil, newAPIError(http.StatusConflict, "仅已发布活动可停用")
+		return nil, newAPIError(http.StatusConflict, "only published activities can be disabled")
 	}
 	if err := l.svcCtx.ActivityDB.SetStatus(req.Id, model.ActivityStatusDisabled); err != nil {
 		l.Errorf("disable activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "停用活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to disable activity")
 	}
 	got, _ := l.svcCtx.ActivityDB.Get(req.Id)
 	l.audit(req.Id, userID, role, "activity_disable", ip, nil)
 	return &types.ActivityResponse{Activity: toView(got)}, nil
 }
 
-// Revise 回草稿（已发布/停用 → 草稿；下次发布新版本）。
+// Revise moves the activity back to draft (published/disabled → draft; the
+// next publish makes a new version).
 func (l *ActivityLogic) Revise(req *types.ActivityPathRequest, authHeader string) (*types.ActivityResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -299,25 +312,25 @@ func (l *ActivityLogic) Revise(req *types.ActivityPathRequest, authHeader string
 	}
 	a, err := l.svcCtx.ActivityDB.Get(req.Id)
 	if errors.Is(err, model.ErrActivityNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "活动不存在")
+		return nil, newAPIError(http.StatusNotFound, "activity not found")
 	}
 	if err != nil {
 		l.Errorf("get activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activity")
 	}
 	if a.Status == model.ActivityStatusDraft {
-		return nil, newAPIError(http.StatusConflict, "已是草稿")
+		return nil, newAPIError(http.StatusConflict, "already a draft")
 	}
 	if err := l.svcCtx.ActivityDB.SetStatus(req.Id, model.ActivityStatusDraft); err != nil {
 		l.Errorf("revise activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "回草稿失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to revise to draft")
 	}
 	got, _ := l.svcCtx.ActivityDB.Get(req.Id)
 	l.audit(req.Id, userID, role, "activity_revise", ip, map[string]any{"from": a.Status})
 	return &types.ActivityResponse{Activity: toView(got)}, nil
 }
 
-// List 活动列表（game_id/status 可筛）。
+// List lists activities (game_id/status filters).
 func (l *ActivityLogic) List(req *types.ActivityListRequest, authHeader string) (*types.ActivityListResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -327,7 +340,7 @@ func (l *ActivityLogic) List(req *types.ActivityListRequest, authHeader string) 
 	rows, err := l.svcCtx.ActivityDB.List(req.GameId, req.Status, 50, 0)
 	if err != nil {
 		l.Errorf("list activities failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activity")
 	}
 	items := make([]types.ActivityView, 0, len(rows))
 	for _, r := range rows {
@@ -337,7 +350,7 @@ func (l *ActivityLogic) List(req *types.ActivityListRequest, authHeader string) 
 	return &types.ActivityListResponse{Items: items}, nil
 }
 
-// Get 活动详情。
+// Get returns activity details.
 func (l *ActivityLogic) Get(req *types.ActivityPathRequest, authHeader string) (*types.ActivityResponse, error) {
 	userID, ip := actor(l.ctx)
 	role, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
@@ -346,29 +359,29 @@ func (l *ActivityLogic) Get(req *types.ActivityPathRequest, authHeader string) (
 	}
 	a, err := l.svcCtx.ActivityDB.Get(req.Id)
 	if errors.Is(err, model.ErrActivityNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "活动不存在")
+		return nil, newAPIError(http.StatusNotFound, "activity not found")
 	}
 	if err != nil {
 		l.Errorf("get activity %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询活动失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query activity")
 	}
 	l.audit(req.Id, userID, role, "activity_view", ip, nil)
 	return &types.ActivityResponse{Activity: toView(a)}, nil
 }
 
-// Versions 活动版本列表（新→旧，快照不可变）。
+// Versions lists activity versions (newest first; snapshots are immutable).
 func (l *ActivityLogic) Versions(req *types.ActivityPathRequest, authHeader string) (*types.VersionListResponse, error) {
 	_, err := requireAdminRole(l.ctx, l.svcCtx, authHeader)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := l.svcCtx.ActivityDB.Get(req.Id); errors.Is(err, model.ErrActivityNotFound) {
-		return nil, newAPIError(http.StatusNotFound, "活动不存在")
+		return nil, newAPIError(http.StatusNotFound, "activity not found")
 	}
 	rows, err := l.svcCtx.ActivityDB.ListVersions(req.Id)
 	if err != nil {
 		l.Errorf("list versions %d failed: %v", req.Id, err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询版本失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query versions")
 	}
 	items := make([]types.VersionView, 0, len(rows))
 	for _, v := range rows {
@@ -380,7 +393,7 @@ func (l *ActivityLogic) Versions(req *types.ActivityPathRequest, authHeader stri
 	return &types.VersionListResponse{Items: items}, nil
 }
 
-// ListAudit 活动审计列表。
+// ListAudit lists the activity audit log.
 func (l *ActivityLogic) ListAudit(activityID int64, authHeader string) (*types.AuditListResponse, error) {
 	if _, err := requireAdminRole(l.ctx, l.svcCtx, authHeader); err != nil {
 		return nil, err
@@ -388,7 +401,7 @@ func (l *ActivityLogic) ListAudit(activityID int64, authHeader string) (*types.A
 	rows, err := l.svcCtx.ActivityDB.ListAudit(activityID, 100)
 	if err != nil {
 		l.Errorf("list audit failed: %v", err)
-		return nil, newAPIError(http.StatusInternalServerError, "查询审计失败")
+		return nil, newAPIError(http.StatusInternalServerError, "failed to query audit")
 	}
 	items := make([]types.AuditView, 0, len(rows))
 	for _, a := range rows {

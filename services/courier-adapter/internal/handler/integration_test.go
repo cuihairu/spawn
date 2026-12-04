@@ -160,10 +160,10 @@ func roleForAuthHeader(authHeader string) string {
 func userStub() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			_, _ = w.Write([]byte(`{"code":200,"message":"获取成功","data":{"id":77,"username":"player","email":"player@example.com","nickname":"player"}}`))
+			_, _ = w.Write([]byte(`{"code":200,"message":"fetched successfully","data":{"id":77,"username":"player","email":"player@example.com","nickname":"player"}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":200,"message":"获取成功","data":{"id":1,"username":"u","email":"","nickname":"u"}}`))
+		_, _ = w.Write([]byte(`{"code":200,"message":"fetched successfully","data":{"id":1,"username":"u","email":"","nickname":"u"}}`))
 	}
 }
 

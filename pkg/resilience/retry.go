@@ -4,7 +4,7 @@ import (
 	"time"
 )
 
-// DefaultRetryConfig 默认重试参数（与 content-service 原型一致）。
+// DefaultRetryConfig returns the default retry parameters (matching the content-service prototype).
 func DefaultRetryConfig() RetryConfig {
 	return RetryConfig{
 		MaxAttempts: DefaultMaxAttempts,
@@ -13,21 +13,21 @@ func DefaultRetryConfig() RetryConfig {
 	}
 }
 
-// 默认重试参数。
+// Default retry parameters.
 const (
-	DefaultMaxAttempts = 3                      // 单次调用最多尝试次数（含首次）
-	DefaultBaseDelay   = 100 * time.Millisecond // 重试基础退避
-	DefaultMaxDelay    = time.Second            // 重试退避上限
+	DefaultMaxAttempts = 3                      // max attempts per call (including the first)
+	DefaultBaseDelay   = 100 * time.Millisecond // base retry backoff
+	DefaultMaxDelay    = time.Second            // retry backoff cap
 )
 
-// RetryConfig 重试参数。
+// RetryConfig holds retry parameters.
 type RetryConfig struct {
-	MaxAttempts int // 总尝试次数（含首次）
+	MaxAttempts int // total attempts (including the first)
 	BaseDelay   time.Duration
-	MaxDelay    time.Duration // <=0 表示不设上限
+	MaxDelay    time.Duration // <=0 means no cap
 }
 
-// Normalize 收敛非法参数：尝试次数 <1 按 1，负延迟清零。
+// Normalize sanitizes invalid parameters: attempts <1 become 1, negative delays become zero.
 func (r RetryConfig) Normalize() RetryConfig {
 	if r.MaxAttempts < 1 {
 		r.MaxAttempts = 1
@@ -41,8 +41,9 @@ func (r RetryConfig) Normalize() RetryConfig {
 	return r
 }
 
-// BackoffDelay 返回第 failedAttempts 次失败后的退避时长：base * 2^(n-1)，封顶 maxDelay。
-// 确定性指数退避（无抖动），保证可精确测试。
+// BackoffDelay returns the backoff duration after the failedAttempts-th
+// failure: base * 2^(n-1), capped at maxDelay.
+// Deterministic exponential backoff (no jitter), so it can be tested precisely.
 func (r RetryConfig) BackoffDelay(failedAttempts int) time.Duration {
 	if r.BaseDelay <= 0 || failedAttempts < 1 {
 		return 0
@@ -61,15 +62,16 @@ func (r RetryConfig) BackoffDelay(failedAttempts int) time.Duration {
 	return d
 }
 
-// IsRetryable 判断错误是否值得重试（仅瞬时错误可重试）。
+// IsRetryable reports whether an error is worth retrying (only transient errors are retryable).
 func IsRetryable(err error) bool {
 	return KindOf(err) == KindTransient
 }
 
-// ReportBreaker 按错误分类上报熔断器：
-// 服务自身故障（瞬时错误与契约异常）计入失败；4xx 与上下文取消属于请求侧
-// 问题，不影响服务健康，上报成功以释放 half-open 的探测占用
-// （避免探测被请求侧错误卡死）。
+// ReportBreaker reports an error to the circuit breaker by kind:
+// service-side faults (transient errors and contract violations) count as
+// failures; 4xx and context cancellation are caller-side problems that do not
+// affect service health, and are reported as success to release the half-open
+// probe slot (so the probe cannot get stuck on caller-side errors).
 func ReportBreaker(b *Breaker, err error) {
 	switch KindOf(err) {
 	case KindBadRequest, KindCanceled:

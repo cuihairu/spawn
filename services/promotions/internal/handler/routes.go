@@ -15,8 +15,9 @@ import (
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
-// RegisterHandlers 活动配置管理面路由（GP-301）：平台 JWT + 角色经
-// game-catalog /me 权威判定（platform_admin/operator）。
+// RegisterHandlers registers the activity config admin routes (GP-301):
+// platform JWT + role authorized via the game-catalog /me authority
+// (platform_admin/operator).
 func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	auth := AuthMiddleware(svcCtx)
 
@@ -34,9 +35,9 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 		{Method: http.MethodGet, Path: "/admin/activities/:id", Handler: GetActivityHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/activities/:id/versions", Handler: ListActivityVersionsHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/admin/activity-audit", Handler: ListActivityAuditHandler(svcCtx)},
-		// GP-302 奖励发放账本查询（管理面；评估入口为 S2S 专用不在此组）
+		// GP-302 reward grant ledger query (admin; the evaluation entry point is S2S-only and not in this group)
 		{Method: http.MethodGet, Path: "/admin/reward-grants", Handler: ListRewardGrantsHandler(svcCtx)},
-		// GP-304 礼包管理面：配置/状态机 + 码库存 + 领取记录
+		// GP-304 gift pack admin surface: config/state machine + code inventory + claim records
 		{Method: http.MethodPost, Path: "/admin/gift-packs", Handler: CreateGiftPackHandler(svcCtx)},
 		{Method: http.MethodPut, Path: "/admin/gift-packs/:id", Handler: UpdateGiftPackHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/admin/gift-packs/:id/publish", Handler: PublishGiftPackHandler(svcCtx)},
@@ -51,7 +52,7 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	}
 	server.AddRoutes(rest.WithMiddleware(auth, adminRoutes...))
 
-	// GP-304 玩家侧（平台 JWT，无需管理角色）：展示/领取/我的领取
+	// GP-304 player side (platform JWT, no admin role required): browse/claim/my claims
 	playerRoutes := []rest.Route{
 		{Method: http.MethodGet, Path: "/gift-packs", Handler: ListPlayerGiftPacksHandler(svcCtx)},
 		{Method: http.MethodGet, Path: "/gift-packs/:id", Handler: GetPlayerGiftPackHandler(svcCtx)},
@@ -60,46 +61,47 @@ func RegisterHandlers(server *rest.Server, svcCtx *svc.ServiceContext) {
 	}
 	server.AddRoutes(rest.WithMiddleware(auth, playerRoutes...))
 
-	// GP-302/304 S2S（payments PAID 推送 / 游戏服核销回调；HMAC 验签，不进网关）
+	// GP-302/304 S2S (payments PAID push / game-server redemption callback; HMAC verified, not routed through the gateway)
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodPost, Path: "/internal/reward-evaluations", Handler: EvaluateRewardHandler(svcCtx)},
 		{Method: http.MethodPost, Path: "/internal/gift-pack-redemptions", Handler: RedeemGiftPackHandler(svcCtx)},
-		// GP-303 回流判定源上报（courier-adapter 会话签发成功）
+		// GP-303 returning-user source report (courier-adapter, after a session is issued)
 		{Method: http.MethodPost, Path: "/internal/player-activity", Handler: InternalPlayerActivityHandler(svcCtx)},
 	})
 
-	// GP-301 玩家侧活动列表（公开读，仅全体人群展示摘要）
+	// GP-301 player-side activity list (public read, all-audience display summary only)
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/games/:gameId/activities", Handler: ListPlayerActivitiesHandler(svcCtx)},
 	})
 
-	// GP-301 游戏服侧活动快照（S2S，X-Internal-Token fail-closed，不进网关）
+	// GP-301 game-server activity snapshot (S2S, X-Internal-Token fail-closed, not routed through the gateway)
 	server.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/internal/games/:gameId/activities", Handler: InternalListActivitiesHandler(svcCtx)},
 	})
 }
 
-// AuthMiddleware 平台 JWT 认证（user-service 签发，本服务仅校验；注入原始
-// Authorization 头供角色 /me 查询透传）。
+// AuthMiddleware authenticates the platform JWT (issued by user-service, this
+// service only verifies it; injects the raw Authorization header for the role
+// /me query pass-through).
 func AuthMiddleware(svcCtx *svc.ServiceContext) rest.Middleware {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			authHeader := r.Header.Get("Authorization")
 			if !strings.HasPrefix(authHeader, "Bearer ") {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"缺少认证令牌"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"missing auth token"}`))
 				return
 			}
 			token := strings.TrimSpace(authHeader[len("Bearer "):])
 			if token == "" {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"令牌不能为空"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"token must not be empty"}`))
 				return
 			}
 			claims, err := svcCtx.Auth.ParseToken(token)
 			if err != nil {
 				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"code":401,"message":"无效的令牌"}`))
+				_, _ = w.Write([]byte(`{"code":401,"message":"invalid token"}`))
 				return
 			}
 			ctx := context.WithValue(r.Context(), "user_id", claims.UserId)
@@ -283,8 +285,9 @@ func ListActivityAuditHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// EvaluateRewardHandler GP-302 S2S 奖励评估：验签基于原始请求体
-// （HMAC 先于解析），与 payments 发货接缝同款。
+// EvaluateRewardHandler is the GP-302 S2S reward evaluation: signature
+// verification uses the raw request body (HMAC before parsing), same seam as
+// the payments fulfillment hook.
 func EvaluateRewardHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -301,7 +304,7 @@ func EvaluateRewardHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ListRewardGrantsHandler GP-302 奖励账本管理面查询。
+// ListRewardGrantsHandler is the GP-302 reward ledger admin query.
 func ListRewardGrantsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.RewardGrantListRequest

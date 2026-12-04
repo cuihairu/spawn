@@ -1,42 +1,52 @@
-// Command courier-gateway-integrator 是 Spawn 沙箱的 Courier 支付/身份
-// 集成网关（GP-005 联合沙箱 / GP-203 部署面装配，2026-11-23 决策）。
+// Command courier-gateway-integrator is the Courier payments/identity
+// integration gateway for the Spawn sandbox (GP-005 joint sandbox / GP-203
+// deployment-side assembly, decided 2026-11-23).
 //
-// 背景：courier 冻结网关二进制（gateway/cmd/gateway）启动不登记 SKU
-// （teller.AddSku 仅装配期 Go 方法、无 HTTP 管理端点）也不接发货钩子
-// （teller.Options.Deliver 为 nil = 记账即发货成功的沙箱裸跑），全链路
-// 卡在价格表为空（下单 404 PAYMENT_SKU_NOT_FOUND，活走查 2026-11-23
-// 实测）。GP-203 注记的合法路径：「接入方构建嵌入 teller 的二进制」。
+// Background: courier's frozen gateway binary (gateway/cmd/gateway) registers
+// no SKUs at startup (teller.AddSku is an assembly-time Go method only, with
+// no HTTP admin endpoint) and wires no delivery hook (teller.Options.Deliver
+// nil = sandbox bare-run where bookkeeping alone means delivery success), so
+// the whole chain stalls on an empty price table (ordering fails with 404
+// PAYMENT_SKU_NOT_FOUND, observed live on 2026-11-23). The legitimate path
+// noted by GP-203: "the integrating party builds a binary embedding teller".
 //
-// 本装配只组合 courier 的导出包（providers/account + providers/teller +
-// auth/middleware/routing），不修改 courier 仓、不复制其 main.go：
-//   - 启动期经 COURIER_TELLER_SKUS 登记价格表（与 spawn payments
-//     payment_products 的 id/金额/币种对齐，否则下单金额漂移 409）；
-//   - Deliver 钩子转发 spawn payments POST /internal/deliveries（指令
-//     形状对齐 delivery.Instruction，X-Delivery-Signature = HMAC-SHA256
-//     十六进制，密钥同 payments PAYMENTS_DELIVERY_SECRET）；
-//   - 仅挂 identity/payments 两域（沙箱链路只经这两域），其余能力域
-//     未配置保持降级 501 COMMON_CAPABILITY_DISABLED（routing 语义）。
+// This assembly only composes courier's exported packages (providers/account +
+// providers/teller + auth/middleware/routing); it does not modify the courier
+// repo or copy its main.go:
+//   - at startup it registers the price table via COURIER_TELLER_SKUS
+//     (aligned with spawn payments payment_products id/amount/currency,
+//     otherwise ordering amount drifts into a 409);
+//   - the Deliver hook forwards to spawn payments POST /internal/deliveries
+//     (instruction shape aligned with delivery.Instruction;
+//     X-Delivery-Signature = HMAC-SHA256 hex, secret same as payments
+//     PAYMENTS_DELIVERY_SECRET);
+//   - only the identity/payments domains are mounted (the sandbox chain goes
+//     through just these two); the other capability domains stay unconfigured
+//     and degrade to 501 COMMON_CAPABILITY_DISABLED (routing semantics).
 //
-// 生产管理面（SKU HTTP 管理/退款/重发/检索）仍走 Courier 提案
-// （docs/zh/architecture/courier-payments-management-proposal.md），
-// 本装配不替代提案，只解沙箱/部署面接线。
+// The production management plane (SKU HTTP admin / refunds / resends /
+// lookups) still goes through the Courier proposal
+// (docs/zh/architecture/courier-payments-management-proposal.md); this
+// assembly does not replace the proposal, it only unblocks sandbox/deployment
+// wiring.
 //
-// 环境变量：
+// Environment variables:
 //
-//	COURIER_GATEWAY_ADDR              监听地址（缺省 :8080）
-//	COURIER_OAUTH_DISABLED            =1 关闭 oauth 域（501）
-//	COURIER_PAYMENTS_CHANNEL_SECRET   渠道回调 HMAC（空 = fail-closed 403）
-//	COURIER_PAYMENTS_STATE            订单状态快照路径（缺省纯内存）
-//	COURIER_TELLER_SKUS               价格表 JSON：
+//	COURIER_GATEWAY_ADDR              listen address (default :8080)
+//	COURIER_OAUTH_DISABLED            =1 disables the oauth domain (501)
+//	COURIER_PAYMENTS_CHANNEL_SECRET   channel callback HMAC (empty = fail-closed 403)
+//	COURIER_PAYMENTS_STATE            order state snapshot path (default in-memory only)
+//	COURIER_TELLER_SKUS               price table JSON:
 //	                                  [{"id","productId","form","amountCents","currency"}]
-//	COURIER_PAYMENTS_DELIVER_WEBHOOK  发货 webhook URL（如
-//	                                  http://payments:8898/internal/deliveries；空 = 不接线）
-//	COURIER_PAYMENTS_DELIVER_SECRET   发货 webhook HMAC（同 payments
-//	                                  PAYMENTS_DELIVERY_SECRET；webhook 非空而密钥空 = 不接线）
-//	COURIER_PAYMENTS_ADMIN_TOKEN      管理面 S2S 凭证（Bearer；v1.2 管理端点
-//	                                  /v1/payments/admin/*；与 spawn payments
-//	                                  容器 COURIER_PAYMENTS_ADMIN_TOKEN 同值；
-//	                                  空 = fail-closed，管理端点一律 401）
+//	COURIER_PAYMENTS_DELIVER_WEBHOOK  delivery webhook URL (e.g.
+//	                                  http://payments:8898/internal/deliveries; empty = not wired)
+//	COURIER_PAYMENTS_DELIVER_SECRET   delivery webhook HMAC (same as payments
+//	                                  PAYMENTS_DELIVERY_SECRET; webhook set but secret empty = not wired)
+//	COURIER_PAYMENTS_ADMIN_TOKEN      management-plane S2S credential (Bearer;
+//	                                  v1.2 admin endpoints /v1/payments/admin/*;
+//	                                  same value as the spawn payments container's
+//	                                  COURIER_PAYMENTS_ADMIN_TOKEN; empty = fail-closed,
+//	                                  admin endpoints always 401)
 package main
 
 import (
@@ -61,8 +71,9 @@ import (
 	"github.com/cuihairu/courier/gateway/scope"
 )
 
-// deliveryPayload 对齐 spawn payments delivery.Instruction 的 camelCase
-// JSON 形状（teller.Delivery 无 json tag，直接 Marshal 会得到 Go 字段名）。
+// deliveryPayload matches the camelCase JSON shape of spawn payments
+// delivery.Instruction (teller.Delivery has no json tags, so marshaling it
+// directly would yield Go field names).
 type deliveryPayload struct {
 	OrderId     string `json:"orderId"`
 	AccountId   string `json:"accountId"`
@@ -73,7 +84,7 @@ type deliveryPayload struct {
 	Currency    string `json:"currency"`
 }
 
-// skuSpec COURIER_TELLER_SKUS 的单条价格表声明。
+// skuSpec is a single price table entry of COURIER_TELLER_SKUS.
 type skuSpec struct {
 	ID          string `json:"id"`
 	ProductId   string `json:"productId"`
@@ -100,25 +111,30 @@ func main() {
 	log.Fatal(newServer(addr, handler).ListenAndServe())
 }
 
-// assemble 组装 handler（account+teller 两域）。抽出以便测试：装配
-// 读环境变量注入 SKUs/Deliver，其余全部组合 courier 导出包。
+// assemble builds the handler (the account+teller domains). Extracted for
+// testing: the assembly reads environment variables to inject SKUs/Deliver;
+// everything else composes courier's exported packages.
 func assemble(skus []skuSpec) (http.Handler, error) {
-	// 沙箱映射 env=sandbox（seed-example-game.sh 写 courier_game_mapping 的
-	// 口径），网关 scope env 注册表默认只含 dev/staging/prod——契约是注册表
-	// 制（scope.md 可扩展），装配期显式注册，不静默回落 dev。
+	// The sandbox maps to env=sandbox (the convention seed-example-game.sh uses
+	// when writing courier_game_mapping); the gateway's scope env registry
+	// defaults to dev/staging/prod only - the contract is registry-based
+	// (extensible per scope.md), so we register explicitly at assembly time
+	// rather than silently falling back to dev.
 	scope.RegisterEnv("sandbox")
 
 	reg := providers.NewRegistry()
 
-	// identity 域：account（代登录/会话/注销的冻结 /v1/identity/* 契约承载）。
+	// Identity domain: account (the frozen /v1/identity/* contract carrier for
+	// delegated login/sessions/deletion).
 	acc := account.New(account.Options{
 		DeleteGrace:   account.DefaultDeleteGrace,
 		OAuthDisabled: os.Getenv("COURIER_OAUTH_DISABLED") == "1",
 	})
 	reqAuth := auth.RequireAuth(acc.Verifier())
 
-	// payments 域：teller（SKU 价格表 + 订单状态机 + 回调验签 + Deliver +
-	// 管理面凭证（v1.2 退款/重发/检索；GP-204 部署激活）。
+	// Payments domain: teller (SKU price table + order state machine + callback
+	// signature verification + Deliver + management-plane credential
+	// (v1.2 refunds/resends/lookups; GP-204 deployment activation).
 	tellerP := teller.New(teller.Options{
 		RequireAuth:   reqAuth,
 		ChannelSecret: os.Getenv("COURIER_PAYMENTS_CHANNEL_SECRET"),
@@ -138,7 +154,8 @@ func assemble(skus []skuSpec) (http.Handler, error) {
 		}
 	}
 
-	// 仅挂 identity/payments 两域；其余能力域未配置 = 降级 501。
+	// Mount only the identity/payments domains; the other capability domains
+	// stay unconfigured = degraded 501.
 	defaults := providers.Config{
 		providers.CapIdentity: {Primary: account.DefaultName},
 		providers.CapPayments: {Primary: teller.DefaultName},
@@ -148,9 +165,12 @@ func assemble(skus []skuSpec) (http.Handler, error) {
 		middleware.Maintenance(noMaintenance)(routing.New(reg, defaults, chain))), nil
 }
 
-// deliverHook 构造 teller Deliver 钩子：webhook 与密钥齐备才接线（部分
-// 配置不静默降级为沙箱裸跑——要裸跑就显式不配 webhook，日志说清）。
-// 非预期状态码/网络错误返回 err，teller 按契约把订单留 PAID 待对账。
+// deliverHook builds the teller Deliver hook: it is wired only when both the
+// webhook and the secret are present (a partial config never silently
+// degrades into a sandbox bare-run - to bare-run, deliberately leave the
+// webhook unset, and the log spells that out).
+// Unexpected status codes / network errors return err, and teller leaves the
+// order PAID pending reconciliation per its contract.
 func deliverHook() func(teller.Delivery) error {
 	webhook := strings.TrimSpace(os.Getenv("COURIER_PAYMENTS_DELIVER_WEBHOOK"))
 	secret := os.Getenv("COURIER_PAYMENTS_DELIVER_SECRET")
@@ -196,8 +216,9 @@ func deliverHook() func(teller.Delivery) error {
 	}
 }
 
-// skusFromEnv 解析 COURIER_TELLER_SKUS（JSON 数组）。语法错误属配置
-// 错误，返回 error（调用方启动即拒绝，fail-fast，不静默空表）。
+// skusFromEnv parses COURIER_TELLER_SKUS (a JSON array). Syntax errors are
+// configuration errors and return an error (the caller refuses to start -
+// fail-fast, no silent empty table).
 func skusFromEnv() ([]skuSpec, error) {
 	raw := strings.TrimSpace(os.Getenv("COURIER_TELLER_SKUS"))
 	if raw == "" {
@@ -210,11 +231,13 @@ func skusFromEnv() ([]skuSpec, error) {
 	return out, nil
 }
 
-// noMaintenance 最小装配不挂 scribe 维护门，恒不在维护期。
+// noMaintenance: the minimal assembly mounts no scribe maintenance gate and is
+// never under maintenance.
 func noMaintenance() bool { return false }
 
-// newServer 显式超时（同 courier 网关：ReadHeader/Read/Idle；WriteTimeout
-// 刻意 0，SSE 流式端点是长写连接）。
+// newServer sets explicit timeouts (same as the courier gateway:
+// ReadHeader/Read/Idle; WriteTimeout deliberately 0 because the SSE streaming
+// endpoints are long-lived write connections).
 func newServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,

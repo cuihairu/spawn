@@ -1,9 +1,11 @@
 package handler
 
-// GP-304 礼包 handler：管理面（建/改/发布/停用/回草稿/列表/详情/码导入/
-// 码列表/领取记录）、玩家侧（展示/领取/我的领取）、S2S 核销回调。
-// 管理面角色经 game-catalog /me 权威判定（requireAdminRole）；玩家侧仅平台
-// JWT（AuthMiddleware）；S2S 验签基于原始请求体先于解析。
+// GP-304 gift pack handlers: admin surface (create/update/publish/disable/
+// back-to-draft/list/detail/code import/code list/claim records), player side
+// (browse/claim/my claims), and the S2S redemption callback. Admin roles are
+// authorized via the game-catalog /me authority (requireAdminRole); the player
+// side only requires the platform JWT (AuthMiddleware); S2S signature
+// verification uses the raw request body before parsing.
 
 import (
 	"io"
@@ -176,7 +178,7 @@ func ListGiftClaimsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// ---- 玩家侧 ----
+// ---- player side ----
 
 func ListPlayerGiftPacksHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +239,8 @@ func MyGiftClaimsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
-// RedeemGiftPackHandler S2S 核销回调：验签基于原始请求体（HMAC 先于解析）。
+// RedeemGiftPackHandler is the S2S redemption callback: signature verification
+// uses the raw request body (HMAC before parsing).
 func RedeemGiftPackHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))

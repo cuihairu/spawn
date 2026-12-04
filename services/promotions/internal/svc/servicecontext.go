@@ -19,22 +19,24 @@ type ServiceContext struct {
 	ActivityDB *model.ActivityModel
 	RewardDB   *model.RewardGrantModel
 	GiftPackDB *model.GiftPackModel
-	// ActivityPlayer GP-303 回流判定源：账号×游戏活跃记录（courier-adapter
-	// 会话签发上报）。表始终建；未接上游时为空表（回流活动不命中，fail-closed）。
+	// ActivityPlayer is the GP-303 returning-user source: account x game
+	// activity records (reported by courier-adapter after session issue). The
+	// table is always created; it stays empty when no upstream is wired
+	// (returning-user activities never match, fail-closed).
 	ActivityPlayer *model.PlayerActivityModel
 	Notify         *notify.Client
-	// AnalyticsSvc GP-402 经营分析事实投递口（data-panel /internal/events）；
-	// DATA_PANEL_URL 未配置时为 no-op。
+	// AnalyticsSvc is the GP-402 analytics fact delivery port (data-panel
+	// /internal/events); a no-op when DATA_PANEL_URL is unset.
 	AnalyticsSvc analytics.Client
-	// AnalyticsRelay GP-402 outbox 重投循环；nil = DATA_PANEL_URL 未配置
-	//（no-op，不启动扫描）。
+	// AnalyticsRelay is the GP-402 outbox redelivery loop; nil = DATA_PANEL_URL
+	// unset (no-op, no scanning).
 	AnalyticsRelay *analytics.Relay
-	// AnalyticsOutbox GP-402 事实事件 outbox（始终建表，未启用时不写行）。
+	// AnalyticsOutbox is the GP-402 fact event outbox (table always created; no rows written while disabled).
 	AnalyticsOutbox *model.AnalyticsOutboxModel
-	// NotifyRelay GP-306 业务通知 outbox 重投循环；nil = COMMUNITY_URL 未配置
-	//（no-op，不启动扫描）。
+	// NotifyRelay is the GP-306 business notification outbox redelivery loop;
+	// nil = COMMUNITY_URL unset (no-op, no scanning).
 	NotifyRelay *notify.Relay
-	// NotifyOutbox GP-306 业务通知 outbox（始终建表，未启用时不写行）。
+	// NotifyOutbox is the GP-306 business notification outbox (table always created; no rows written while disabled).
 	NotifyOutbox *model.NotifyOutboxModel
 }
 
@@ -43,7 +45,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		panic(err)
 	}
 	if c.Auth.JWTSecret == utils.WellKnownDevJWTSecret {
-		logx.Error("WARN: JWT_SECRET 使用内置演示值，生产必须用环境变量覆盖")
+		logx.Error("WARN: JWT_SECRET uses the built-in demo value; production must override it via the environment variable")
 	}
 
 	db, err := model.Open(c.MySQL.DataSource)
@@ -62,14 +64,16 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if err := giftPackDB.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create gift pack tables: %v", err))
 	}
-	// GP-303 回流判定源（表始终建：回流机制不依赖部署面接线，无记录即不命中）
+	// GP-303 returning-user source (table always created: the returning-user
+	// mechanism does not depend on deployment wiring; no record means no match)
 	playerActivityDB := model.NewPlayerActivityModel(db)
 	if err := playerActivityDB.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create player activity tables: %v", err))
 	}
-	// GP-402 经营分析事实投递（DATA_PANEL_URL 未配置 = no-op）：失败先落
-	// outbox（幂等持久化），由 Relay 定时重投；outbox 表始终建（后续部署
-	// 补数据面板时免迁移），未启用时不写行。
+	// GP-402 analytics fact delivery (DATA_PANEL_URL unset = no-op): failures
+	// land in the outbox first (idempotent persistence) and the Relay redelivers
+	// periodically; the outbox table is always created (no migration needed when
+	// the data panel is deployed later), and no rows are written while disabled.
 	analyticsOutbox := model.NewAnalyticsOutboxModel(db)
 	if err := analyticsOutbox.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create analytics outbox tables: %v", err))
@@ -80,10 +84,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		time.Second*time.Duration(c.Analytics.OutboxIntervalSeconds),
 		int(c.Analytics.OutboxMaxAttempts),
 		time.Hour*time.Duration(c.Analytics.OutboxRetentionHours))
-	// GP-306 业务通知补偿（COMMUNITY_URL 未配置 = no-op）：失败先落 outbox
-	//（幂等持久化），由 Relay 定时重投；outbox 表始终建（后续部署补 community
-	// 时免迁移），未启用时不写行。重投安全由 community 侧
-	// UNIQUE(user,actor,type,target) 去重保证。
+	// GP-306 business notification compensation (COMMUNITY_URL unset = no-op):
+	// failures land in the outbox first (idempotent persistence) and the Relay
+	// redelivers periodically; the outbox table is always created (no migration
+	// needed when community is deployed later), and no rows are written while
+	// disabled. Redelivery safety is guaranteed by community-side
+	// UNIQUE(user,actor,type,target) deduplication.
 	notifyOutbox := model.NewNotifyOutboxModel(db)
 	if err := notifyOutbox.CreateTables(); err != nil {
 		panic(fmt.Sprintf("create notify outbox tables: %v", err))

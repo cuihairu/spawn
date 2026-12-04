@@ -1,12 +1,16 @@
-// Package notify GP-306 活动消息触发客户端：活动发布时向游戏预约人群扇出
-// 通知。受众来自 game-catalog /internal/games/:id/reservation-users（预约
-// 体系权威在区服域），投递走 community /internal/notifications（站内信 +
-// realtime-hub 远程推送在 community 侧）。任一 URL 为空时对应能力关闭：
-// 未部署依赖服务的环境零开销、零行为差异。
+// Package notify implements the GP-306 activity message trigger client: on
+// activity publish it fans out notifications to the game's reserved audience.
+// The audience comes from game-catalog /internal/games/:id/reservation-users
+// (the reservation system is owned by the server realm domain); delivery goes
+// through community /internal/notifications (in-app messages plus realtime-hub
+// remote push live on the community side). An empty URL disables the
+// corresponding capability: environments without the dependency services pay
+// zero overhead and see zero behavior difference.
 //
-// 本地补偿（outbox）：先落队列再同步首投，失败留 pending 由 Relay 重投
-// （同 game-catalog，重投安全由 community 侧 UNIQUE(user,actor,type,target)
-// 去重保证）。
+// Local compensation (outbox): enqueue first, then attempt a synchronous first
+// delivery; failures stay pending for Relay redelivery (same as game-catalog,
+// where redelivery safety is guaranteed by community-side
+// UNIQUE(user,actor,type,target) deduplication).
 package notify
 
 import (
@@ -23,7 +27,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Notification 单条业务通知请求（fan-out 由 community 侧完成）。
+// Notification is a single business notification request (fan-out is done on the community side).
 type Notification struct {
 	UserIds   []int64 `json:"user_ids"`
 	Type      string  `json:"type"`
@@ -32,14 +36,15 @@ type Notification struct {
 	ActorName string  `json:"actor_name,omitempty"`
 }
 
-// Client 活动通知客户端；零值安全（URL 空 = 能力关闭）。
+// Client is the activity notification client; nil-safe (empty URL = capability disabled).
 type Client struct {
-	communityURL string // community 基址；空 = 不投递
-	catalogURL   string // game-catalog 基址；空 = 不拉受众
+	communityURL string // community base URL; empty = no delivery
+	catalogURL   string // game-catalog base URL; empty = no audience fetch
 	token        string
 	client       *http.Client
-	// outbox 非空 = 投递失败先落 outbox 待 Relay 重投（本地补偿）。重投安全
-	// 性由 community 侧 UNIQUE(user_id, actor_id, type, target_id) 去重保证。
+	// non-nil outbox = failed deliveries land in the outbox for Relay redelivery
+	// (local compensation). Redelivery safety is guaranteed by community-side
+	// UNIQUE(user_id, actor_id, type, target_id) deduplication.
 	outbox *model.NotifyOutboxModel
 }
 
@@ -53,12 +58,15 @@ func New(communityURL, catalogURL, token string, outbox *model.NotifyOutboxModel
 	}
 }
 
-// Enabled 是否配置了投递通道（调用方据此跳过昂贵的受众查询）。
+// Enabled reports whether a delivery channel is configured (callers use it to skip the expensive audience query).
 func (c *Client) Enabled() bool { return c != nil && c.communityURL != "" }
 
-// Publish 投递通知（3s 超时，失败仅记日志——通知绝不影响活动发布结果）。
-// 先落 outbox（幂等，写失败仅记日志仍尝试直投），再同步首投；成功标记
-// delivered（Relay 不再重投），失败留 pending 待 Relay 重投。
+// Publish delivers a notification (3s timeout; failures are only logged —
+// notifications never affect the publish outcome). It enqueues to the outbox
+// first (idempotent; write failures are only logged and the direct attempt
+// still proceeds), then attempts the synchronous first delivery; success marks
+// delivered (the Relay stops redelivering), failure leaves it pending for
+// Relay redelivery.
 func (c *Client) Publish(n Notification) {
 	if !c.Enabled() {
 		return
@@ -85,7 +93,7 @@ func (c *Client) Publish(n Notification) {
 	}
 }
 
-// post 低层投递（2xx 视为受理；community 侧按 (user,actor,type,target) 去重）。
+// post is the low-level delivery (any 2xx counts as accepted; community deduplicates by (user,actor,type,target)).
 func (c *Client) post(body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, c.communityURL+"/internal/notifications", bytes.NewReader(body))
 	if err != nil {
@@ -104,8 +112,10 @@ func (c *Client) post(body []byte) error {
 	return nil
 }
 
-// notifyKey 生成 outbox 行唯一键（随机事实 ID，与 game-catalog 通知同款：通知
-// 可重复触发，每次 Publish 为独立逻辑事件，重放依赖 community 侧去重而非派生键）。
+// notifyKey generates the outbox row unique key (a random fact ID, same as the
+// game-catalog notification: notifications can fire repeatedly, each Publish is
+// an independent logical event, and replay relies on community-side
+// deduplication rather than a derived key).
 func notifyKey(notifyType string) string {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
@@ -118,8 +128,9 @@ func nowUTC() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// ReservationUsers 拉游戏维度去重预约人群（受众）；未配置 catalog 或查询
-// 失败返回错误，由调用方决定降级（记日志跳过）。
+// ReservationUsers fetches the game-scoped deduplicated reservation audience;
+// it returns an error when catalog is not configured or the query fails, and
+// the caller decides how to degrade (log and skip).
 func (c *Client) ReservationUsers(gameID string) ([]int64, error) {
 	if c == nil || c.catalogURL == "" {
 		return nil, fmt.Errorf("game-catalog not configured")

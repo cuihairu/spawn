@@ -21,6 +21,7 @@
 | `services/community/internal/model/postmodel.go` | 982–1001 (6 lines) | demo seed post titles/content/tags | user-visible seed content data |
 | `services/community/internal/model/topicmodel.go` | 315–324 (4 lines) | seed topic names/descriptions | user-visible seed content data |
 | `services/community/internal/moderation/wordfilter.go` | 16 | `DefaultBlockedWords` 词表 `赌博/诈骗/外挂/代练` | filter matching data (translating breaks the filter) |
+| `services/promotions/internal/logic/activitylogic.go` | 274 | GP-306 预约提醒推送文案（`您预约的游戏有新活动「…」`） | user-visible notification content |
 
 ## 批次记录
 
@@ -29,3 +30,4 @@
 | 1 | `services/content-service/` (production .go files) | 29 | 84d7182 | CJK zero (exempt lines registered above); tests green; CI 46256626678 success |
 | 2 | `services/community/` (production .go files, first 40 of 53) | 40 | 6623774 | CJK zero in edited files (5 exempt lines registered above); gofmt/vet clean; full-module `-race` green; CI 46985989861 success |
 | 3 | `services/community/` rest + `services/user-service/` + `services/realtime-hub/` | 40 | 8d10723 | CJK zero in 3 dirs (184 exempt lines registered above); gofmt/vet clean; 5-module `-race` green; CI 47273121764 success |
+| 4 | `services/promotions/` + `pkg/resilience/` + `deploy/sandbox/` (integrator, mock-game-server) + `services/user-service-rpc/` | 34 | PENDING | — |

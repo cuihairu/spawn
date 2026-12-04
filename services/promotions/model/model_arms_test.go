@@ -259,13 +259,13 @@ func roModelDB(t *testing.T) (*sql.DB, *ActivityModel, *RewardGrantModel, *GiftP
 
 func TestCreateTables_BothDialectFailArms(t *testing.T) {
 	_, act, rew, gift := roModelDB(t)
-	if err := act.CreateTables(); err == nil || !strings.Contains(err.Error(), "创建活动表失败") {
+	if err := act.CreateTables(); err == nil || !strings.Contains(err.Error(), "failed to create activity tables") {
 		t.Fatalf("activity create tables = %v", err)
 	}
-	if err := rew.CreateTables(); err == nil || !strings.Contains(err.Error(), "创建奖励账本表失败") {
+	if err := rew.CreateTables(); err == nil || !strings.Contains(err.Error(), "failed to create reward grant table") {
 		t.Fatalf("reward create tables = %v", err)
 	}
-	if err := gift.CreateTables(); err == nil || !strings.Contains(err.Error(), "创建礼包表失败") {
+	if err := gift.CreateTables(); err == nil || !strings.Contains(err.Error(), "failed to create gift pack tables") {
 		t.Fatalf("gift create tables = %v", err)
 	}
 }

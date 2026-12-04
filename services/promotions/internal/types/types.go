@@ -2,11 +2,12 @@ package types
 
 import "encoding/json"
 
-// GP-301 活动基础类型。
+// GP-301 activity foundation types.
 
-// ActivityConfig 活动配置（服务端配置域，不信任客户端可信金额/规则）。
-// ServerIds 空 = 全部区服；Channel 空 = 全部渠道；Audience/Trigger/Limits/
-// Rewards 为结构化配置（GP-302/303/305 定义各自规格）。
+// ActivityConfig is the activity config (server-side config domain,
+// client-provided amounts/rules are not trusted). Empty ServerIds = all
+// servers; empty Channel = all channels; Audience/Trigger/Limits/Rewards
+// are structured configs (GP-302/303/305 define their respective specs).
 type ActivityConfig struct {
 	Name       string         `json:"name"`
 	GameId     string         `json:"game_id"`
@@ -23,12 +24,12 @@ type ActivityConfig struct {
 	Rewards    map[string]any `json:"rewards,optional"`
 }
 
-// CreateActivityRequest 创建活动（落草稿）。
+// CreateActivityRequest creates an activity (stored as draft).
 type CreateActivityRequest struct {
 	ActivityConfig
 }
 
-// UpdateActivityRequest 更新活动（仅草稿）。
+// UpdateActivityRequest updates an activity (drafts only).
 type UpdateActivityRequest struct {
 	Id int64 `path:"id"`
 	ActivityConfig
@@ -43,7 +44,7 @@ type ActivityListRequest struct {
 	Status string `form:"status,optional"`
 }
 
-// ActivityView 活动配置视图。
+// ActivityView is the activity config view.
 type ActivityView struct {
 	Id             int64          `json:"id"`
 	Name           string         `json:"name"`
@@ -74,7 +75,7 @@ type ActivityListResponse struct {
 	Items []ActivityView `json:"items"`
 }
 
-// VersionView 版本快照视图（不可变）。
+// VersionView is the version snapshot view (immutable).
 type VersionView struct {
 	Id          int64          `json:"id"`
 	ActivityId  int64          `json:"activity_id"`
@@ -88,7 +89,8 @@ type VersionListResponse struct {
 	Items []VersionView `json:"items"`
 }
 
-// AuditListRequest 活动审计列表（activity_id 可选筛）。
+// AuditListRequest lists the activity audit log (optional activity_id
+// filter).
 type AuditListRequest struct {
 	ActivityId int64 `form:"activity_id,optional"`
 }
@@ -108,11 +110,12 @@ type AuditListResponse struct {
 	Items []AuditView `json:"items"`
 }
 
-// GP-302 倍率赠送评估类型。
+// GP-302 multiplier bonus evaluation types.
 
-// RewardEvaluateRequest 订单事实推送（payments S2S；基础量来自服务端
-// 商品配置，非客户端上报）。AudienceType 为玩家人群标签（可选；活动
-// 定向人群时须相等才命中）。
+// RewardEvaluateRequest is the order fact push (payments S2S; base quantity
+// comes from server-side product config, not client reports). AudienceType
+// is the player's audience tag (optional; must be equal to hit when the
+// activity targets an audience).
 type RewardEvaluateRequest struct {
 	OrderId      string `json:"order_id"`
 	GameId       string `json:"game_id"`
@@ -127,22 +130,25 @@ type RewardEvaluateRequest struct {
 	PaidAt       string `json:"paid_at"`
 	BaseQuantity int64  `json:"base_quantity"`
 	AudienceType string `json:"audience_type,optional"`
-	// GP-303 首充/累充订单事实（payments 按投影计算推送）：
-	// FirstPurchase=同账号同游戏无更早 PAID/DELIVERED 订单；
-	// CumulativeCents=累充净额（PAID/DELIVERED 实付合计 − EXECUTED 退款）
+	// GP-303 first-purchase/cumulative-recharge order facts (payments
+	// computes and pushes these from its projections):
+	// FirstPurchase = no earlier PAID/DELIVERED order for the same account
+	// and game; CumulativeCents = net cumulative recharge (PAID/DELIVERED
+	// paid total − EXECUTED refunds)
 	FirstPurchase   bool  `json:"first_purchase,optional"`
 	CumulativeCents int64 `json:"cumulative_cents,optional"`
 }
 
-// GP-303 回流判定源上报（courier-adapter S2S，游戏会话签发成功后）：
-// 账号×游戏活跃事实。ActiveAt 缺省 = 受理时刻。
+// GP-303 returning-player signal report (courier-adapter S2S, after a game
+// session is issued): account×game activity fact. ActiveAt defaults to the
+// ingestion time.
 type InternalPlayerActivityRequest struct {
 	AccountId string `json:"account_id"`
 	GameId    string `json:"game_id"`
 	ActiveAt  string `json:"active_at,optional"`
 }
 
-// RewardGrantView 奖励发放账本视图。
+// RewardGrantView is the reward grant ledger view.
 type RewardGrantView struct {
 	Id              int64           `json:"id"`
 	OrderId         string          `json:"order_id"`
@@ -167,23 +173,26 @@ type RewardGrantView struct {
 	GrantedAt       string          `json:"granted_at"`
 }
 
-// RewardSkip 未发放明细（叠加排除/限次/零赠送）。
+// RewardSkip is a not-granted detail (stacking exclusion/limit/zero bonus).
 type RewardSkip struct {
 	ActivityId int64  `json:"activity_id"`
 	Reason     string `json:"reason"`
 }
 
-// RewardEvaluateResponse 评估结果（Replay=同订单重放，返回已发放事实）。
+// RewardEvaluateResponse is the evaluation result (Replay = same-order
+// replay, returns the already-granted facts).
 type RewardEvaluateResponse struct {
 	OrderId string            `json:"order_id"`
 	Replay  bool              `json:"replay"`
 	Grants  []RewardGrantView `json:"grants"`
 	Skipped []RewardSkip      `json:"skipped"`
-	// Revoked GP-303 退款撤销：累充净额跌破已发档位时置 revoked
+	// Revoked GP-303 refund revocation: set to revoked when the net
+	// cumulative recharge drops below an already-granted tier
 	Revoked []RewardGrantView `json:"revoked"`
 }
 
-// RewardGrantListRequest 管理面账本查询（全可选过滤）。
+// RewardGrantListRequest is the admin-surface ledger query (all filters
+// optional).
 type RewardGrantListRequest struct {
 	ActivityId int64  `form:"activity_id,optional"`
 	OrderId    string `form:"order_id,optional"`
@@ -191,15 +200,17 @@ type RewardGrantListRequest struct {
 	AccountId  string `form:"account_id,optional"`
 }
 
-// RewardGrantListResponse 管理面账本列表。
+// RewardGrantListResponse is the admin-surface ledger list.
 type RewardGrantListResponse struct {
 	Grants []RewardGrantView `json:"grants"`
 }
 
-// GP-304 礼包类型。
+// GP-304 gift pack types.
 
-// GiftPackConfig 礼包配置（服务端配置域）。CodeRequired=true 时内容经核销码
-// 兑换（库存=码池），false 为直发（库存不限，内容发放走游戏服接缝）。
+// GiftPackConfig is the gift pack config (server-side config domain). With
+// CodeRequired=true, content is redeemed via a redemption code (stock =
+// code pool); false means direct delivery (unlimited stock, content
+// delivered via the game-server seam).
 type GiftPackConfig struct {
 	Name         string         `json:"name"`
 	GameId       string         `json:"game_id"`
@@ -211,7 +222,7 @@ type GiftPackConfig struct {
 	Channel      string         `json:"channel,optional"`
 	Audience     map[string]any `json:"audience,optional"`
 	PerUserLimit int64          `json:"per_user_limit,optional"`
-	TotalLimit   int64          `json:"total_limit,optional"` // 全量领取上限（库存预算，0=不限）
+	TotalLimit   int64          `json:"total_limit,optional"` // total claim cap (stock budget, 0 = unlimited)
 	CodeRequired bool           `json:"code_required,optional"`
 	Content      map[string]any `json:"content"`
 }
@@ -234,7 +245,7 @@ type GiftPackListRequest struct {
 	Status string `form:"status,optional"`
 }
 
-// GiftPackView 礼包配置视图。
+// GiftPackView is the gift pack config view.
 type GiftPackView struct {
 	Id           int64          `json:"id"`
 	Name         string         `json:"name"`
@@ -264,7 +275,8 @@ type GiftPackListResponse struct {
 	Items []GiftPackView `json:"items"`
 }
 
-// PlayerGiftPackView 玩家侧展示（含剩余库存与已领次数）。
+// PlayerGiftPackView is the player-facing view (includes remaining stock
+// and claimed count).
 type PlayerGiftPackView struct {
 	GiftPackView
 	AvailableCodes int64 `json:"available_codes"`
@@ -275,7 +287,7 @@ type PlayerGiftPackListResponse struct {
 	Items []PlayerGiftPackView `json:"items"`
 }
 
-// ImportCodesRequest 批量导入码库存。
+// ImportCodesRequest bulk-imports code stock.
 type ImportCodesRequest struct {
 	Id    int64    `path:"id"`
 	Codes []string `json:"codes"`
@@ -307,8 +319,9 @@ type CodeView struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// ClaimGiftPackRequest 玩家领取（server_id/role_id 为区服角色锚点；
-// audience_type 为定向人群标签，定向礼包须匹配；request_id 为幂等键）。
+// ClaimGiftPackRequest is a player claim (server_id/role_id anchor the
+// server role; audience_type is the targeted audience tag, required to
+// match for targeted packs; request_id is the idempotency key).
 type ClaimGiftPackRequest struct {
 	Id           int64  `path:"id"`
 	ServerId     int64  `json:"server_id,optional"`
@@ -339,22 +352,25 @@ type ClaimListResponse struct {
 	Claims []ClaimView `json:"claims"`
 }
 
-// ClaimListAdminRequest 管理面领取记录筛（全可选）。
+// ClaimListAdminRequest filters claim records on the admin surface (all
+// optional).
 type ClaimListAdminRequest struct {
 	PackId    int64  `form:"pack_id,optional"`
 	AccountId string `form:"account_id,optional"`
 }
 
-// RedeemGiftPackRequest 游戏服核销回调（S2S 签名）：mark issued → used。
+// RedeemGiftPackRequest is the game-server redemption callback (S2S
+// signed): marks issued → used.
 type RedeemGiftPackRequest struct {
 	CodeId int64 `json:"code_id"`
 	PackId int64 `json:"pack_id"`
 }
 
-// ---- GP-301 活动快照运行时消费（玩家侧/游戏服侧读取） ----
+// ---- GP-301 activity snapshot runtime consumption (player/game-server reads) ----
 
-// RuntimeActivity 玩家侧活动展示摘要（已发布版本快照解析，窗口内）。
-// 不含预算（budget_cents 为财务口径不下发）、不含人群/触发明细。
+// RuntimeActivity is the player-facing activity display summary (parsed
+// from a published version snapshot, in window). No budget (budget_cents is
+// a finance concern, not sent) and no audience/trigger details.
 type RuntimeActivity struct {
 	Id         int64          `json:"id"`
 	Version    int64          `json:"version"`
@@ -367,24 +383,27 @@ type RuntimeActivity struct {
 	Limits     map[string]any `json:"limits,omitempty"`
 }
 
-// RuntimeActivityListResponse 玩家侧活动列表（公开读）。
+// RuntimeActivityListResponse is the player-facing activity list (public
+// read).
 type RuntimeActivityListResponse struct {
 	Items []RuntimeActivity `json:"items"`
 }
 
-// RuntimeSnapshot 游戏服侧活动快照（S2S 全量：快照原文不可变 JSON）。
+// RuntimeSnapshot is the game-server-facing activity snapshot (S2S full:
+// the raw immutable snapshot JSON).
 type RuntimeSnapshot struct {
 	ActivityId int64           `json:"activity_id"`
 	Version    int64           `json:"version"`
 	Snapshot   json.RawMessage `json:"snapshot"`
 }
 
-// RuntimeSnapshotListResponse 游戏服侧活动快照列表。
+// RuntimeSnapshotListResponse is the game-server-facing activity snapshot
+// list.
 type RuntimeSnapshotListResponse struct {
 	Items []RuntimeSnapshot `json:"items"`
 }
 
-// RuntimeGamePathRequest path gameId（运行时活动读取）。
+// RuntimeGamePathRequest carries the path gameId (runtime activity reads).
 type RuntimeGamePathRequest struct {
 	GameId string `path:"gameId"`
 }

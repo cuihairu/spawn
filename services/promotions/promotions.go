@@ -29,7 +29,7 @@ func main() {
 	}
 }
 
-// run 装配并启动活动/促销配置服务；配置加载失败以错误返回（非 panic）。
+// run assembles and starts the activity/promotion config service; a config load failure is returned as an error (no panic).
 func run() error {
 	flag.Parse()
 
@@ -46,18 +46,20 @@ func run() error {
 	ctx := svc.NewServiceContext(c)
 	handler.RegisterHandlers(server, ctx)
 
-	// GP-402 经营分析 outbox 重投：data-panel 短时不可达时补偿投递（本地
-	// 持久化，重启续扫），ctx 取进程信号面；DATA_PANEL_URL 未配置时
-	// NewRelay 返回 nil，不启动。
+	// GP-402 analytics outbox redelivery: compensates when data-panel is briefly
+	// unreachable (locally persisted, the scan resumes after restart); ctx comes
+	// from the process signal context. NewRelay returns nil when DATA_PANEL_URL
+	// is unset, so no relay starts.
 	bgCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if ctx.AnalyticsRelay != nil {
 		go ctx.AnalyticsRelay.Run(bgCtx)
 	}
 
-	// GP-306 业务通知 outbox 重投：community 短时不可达时补偿投递（本地
-	// 持久化，重启续扫），共用同一 ctx（进程信号面）；COMMUNITY_URL 未配置
-	// 时 NewRelay 返回 nil，不启动。
+	// GP-306 business notification outbox redelivery: compensates when community
+	// is briefly unreachable (locally persisted, the scan resumes after restart),
+	// sharing the same ctx (process signal context). NewRelay returns nil when
+	// COMMUNITY_URL is unset, so no relay starts.
 	if ctx.NotifyRelay != nil {
 		go ctx.NotifyRelay.Run(bgCtx)
 	}
