@@ -271,4 +271,6 @@ HEAD：`bc9866d596d7c2e16fe65b08dda2a4af0a6e7596`。完整清单见 `docs/archit
 
 - [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-009（913eaa4；批次 9：courier-adapter 全部 21 个生产文件 + api-gateway 按路径序前 19 个 = 40 生产文件全译注释/log/error 串，含 53 个 courier-adapter error 字面量与 4 个 api-gateway 401 body；4 个测试文件同步（servicecontext_arms 6 处 panic 断言 / routes_arms 令牌空 body 断言 / api-gateway 409 存根+断言对齐 user-service 已译文案 `username already exists`）；5 行用户可见分享卡文案走 `// i18n-keep`（另 3 行原始字符串 HTML 模板 UI 文案无法加标记，按登记表兜底）并登记 docs/i18n-drain.md；两目录生产面 CJK 归零，gofmt/vet 干净，两模块 -race 绿，CI run 47304529444 success；余 api-gateway internal/upload/upload.go + internal/users/routes.go = 2 文件留给批次 10（收尾批，全仓归零））
 
-- [ ] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-010
+- [x] I18N-DRAIN · P1 · 存量中文注释翻译下一批（40 文件/批，完成后勾此写新一条接力；全仓归零则只勾不写）——I18N-DRAIN-010（59394d5；批次 10（收尾批）：api-gateway 余 2 个生产文件 internal/upload/upload.go + internal/users/routes.go 全译注释/log/error 串，upload_test.go 3 处 Contains 断言+Fatalf 消息同步（unsupported signing method / failed to create upload directory / failed to write upload file），两文件注释一并译英；**全仓非测试 .go 生产面 CJK 归零**（残留全部为登记豁免：seed 内容/分享卡文案/原始字符串 HTML 模板/显示名回退/DB note 展示值/词表枚举值），gofmt/vet 干净，12 模块 -race 全绿，CI run 47307098157 success）
+
+# I18N-DRAIN 全仓归零：10 批 296 个生产 .go 文件译英收工（总 10 批 = 29+40+40+34+40+8+40+23+40+2）。残留 CJK 全部登记豁免于 docs/i18n-drain.md。本项按「全仓归零则只勾不写」勾掉、不再开接力单。
