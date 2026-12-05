@@ -20,9 +20,14 @@
 //     (instruction shape aligned with delivery.Instruction;
 //     X-Delivery-Signature = HMAC-SHA256 hex, secret same as payments
 //     PAYMENTS_DELIVERY_SECRET);
-//   - only the identity/payments domains are mounted (the sandbox chain goes
-//     through just these two); the other capability domains stay unconfigured
-//     and degrade to 501 COMMON_CAPABILITY_DISABLED (routing semantics).
+//   - identity/payments are the chain carriers; support (croupier) is mounted
+//     since 2026-12-04 so support tickets are actually creatable in the joint
+//     sandbox (GP-307 walkthrough gap: with the domain unmounted every ticket
+//     call degraded to 501 COMMON_CAPABILITY_DISABLED; the agent-side
+//     reply/close stays in-process per the frozen contract, no HTTP admin
+//     plane is invented here); the remaining capability domains stay
+//     unconfigured and degrade to 501 COMMON_CAPABILITY_DISABLED (routing
+//     semantics).
 //
 // The production management plane (SKU HTTP admin / refunds / resends /
 // lookups) still goes through the Courier proposal
@@ -66,6 +71,7 @@ import (
 	"github.com/cuihairu/courier/gateway/middleware"
 	"github.com/cuihairu/courier/gateway/providers"
 	"github.com/cuihairu/courier/gateway/providers/account"
+	"github.com/cuihairu/courier/gateway/providers/croupier"
 	"github.com/cuihairu/courier/gateway/providers/teller"
 	"github.com/cuihairu/courier/gateway/routing"
 	"github.com/cuihairu/courier/gateway/scope"
@@ -154,11 +160,23 @@ func assemble(skus []skuSpec) (http.Handler, error) {
 		}
 	}
 
-	// Mount only the identity/payments domains; the other capability domains
-	// stay unconfigured = degraded 501.
+	// Support domain: croupier (the sandbox walkthrough needs actually creatable
+	// tickets, GP-307; in-memory tickets/FAQ, auth via the same account
+	// verifier; agent-side reply/close stays in-process per the frozen
+	// contract - no HTTP admin plane is mounted here).
+	supportP := croupier.New(croupier.Options{
+		RequireAuth: reqAuth,
+	})
+	if err := reg.Register(supportP); err != nil {
+		return nil, fmt.Errorf("register %s: %w", supportP.Name(), err)
+	}
+
+	// Mount the identity/payments/support domains; the remaining capability
+	// domains stay unconfigured = degraded 501.
 	defaults := providers.Config{
 		providers.CapIdentity: {Primary: account.DefaultName},
 		providers.CapPayments: {Primary: teller.DefaultName},
+		providers.CapSupport:  {Primary: croupier.DefaultName},
 	}
 	chain := middleware.Chain(middleware.NewRateLimiter(120, 60))
 	return middleware.MaxBody(middleware.MaxBodyBytes)(

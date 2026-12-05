@@ -210,6 +210,118 @@ func TestAssemble_ScopeEnvSandboxRegistered(t *testing.T) {
 	}
 }
 
+// TestAssemble_SupportDomainMounted 支撑域接线（GP-307 沙箱缺口闭合）：support
+// 域（croupier）经装配挂载后，玩家可凭 guest 令牌实际创建/查询工单，未过鉴权
+// 的读端点恒 401（域已路由到 croupier，而非未装配时的 501）。坐席侧（回复/
+// 关单）按冻结契约为进程内入口，不在此装配暴露 HTTP 管理面。
+func TestAssemble_SupportDomainMounted(t *testing.T) {
+	h, err := assemble(nil)
+	if err != nil {
+		t.Fatalf("assemble() error = %v", err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	// guest 令牌走 identity 域签发（scope 头只走 header，先于 auth）。
+	guest := func(t *testing.T) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/identity/guest", nil)
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("X-Courier-Game-Id", "courier-sandbox-x")
+		req.Header.Set("X-Courier-Env", "dev")
+		req.Header.Set("Content-Type", "application/json")
+		req.Body = io.NopCloser(strings.NewReader(`{"deviceId":"walkthrough-gp307","platform":"web"}`))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("guest: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("guest status = %d body=%s, want 200", resp.StatusCode, body)
+		}
+		var payload struct {
+			Data struct {
+				AccessToken string `json:"accessToken"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return payload.Data.AccessToken
+	}
+	token := guest(t)
+
+	// 未鉴权读 FAQ：域已挂载时应是 401（走 croupier 的 RequireAuth），
+	// 未装配时该路由恒 501 COMMON_CAPABILITY_DISABLED。
+	faqResp := do(t, srv, "/v1/support/faq", token, false)
+	io.Copy(io.Discard, faqResp.Body)
+	faqResp.Body.Close()
+	if faqResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth FAQ: status = %d, want 401 (support domain mounted)", faqResp.StatusCode)
+	}
+
+	// 凭令牌提单：200 + id + 初始态 OPEN。
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/support/tickets", strings.NewReader(`{"title":"GP-307 walkthrough","body":"无法充值","category":"PAYMENT","context":{"gameId":"game-653da916","serverId":4}}`))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Courier-Game-Id", "courier-sandbox-x")
+	req.Header.Set("X-Courier-Env", "dev")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("create ticket: status = %d body=%s, want 200", resp.StatusCode, body)
+	}
+	var payload struct {
+		Data struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !strings.HasPrefix(payload.Data.ID, "tkt_") || payload.Data.Status != "OPEN" {
+		t.Fatalf("ticket = %+v, want id=tkt_* status=OPEN", payload.Data)
+	}
+
+	// 列表可见本人工单（处理记录面）。
+	resp2 := do(t, srv, "/v1/support/tickets", token, true)
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp2.Body)
+		t.Fatalf("list tickets: status = %d body=%s, want 200", resp2.StatusCode, body)
+	}
+}
+
+// do 向装配发起 support 读请求（scope 头恒带），返回状态码。
+func do(t *testing.T, srv *httptest.Server, path, token string, auth bool) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("X-Courier-Game-Id", "courier-sandbox-x")
+	req.Header.Set("X-Courier-Env", "dev")
+	if auth {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return resp
+}
+
 // adminGet 向装配发起管理面检索（GET /v1/payments/admin/orders，可带 Bearer）。
 func adminGet(t *testing.T, srvURL, bearer string) *http.Response {
 	t.Helper()
