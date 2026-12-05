@@ -114,7 +114,9 @@ support→croupier、cdk→voucher，可经 `COURIER_GATEWAY_CONFIG` 换主实�
 `teller.Options.Deliver` 未接线 = 记账即发货成功（不通知 Spawn）。GP-203 注记的合法路径是「接入方构建
 嵌入 teller 的二进制」，即本目录的独立 Go 模块
 `deploy/sandbox/courier-gateway-integrator/`：只组合 courier 的导出包
-（providers/account + providers/teller + auth/middleware/routing），不改 courier 仓。
+（providers/account + providers/teller + providers/croupier + auth/middleware/routing；
+croupier 为 GP-307 支撑域，2026-12-04 起挂载，工单在联合沙箱可实际创建，
+坐席侧回复/关单仍按冻结契约为进程内入口），不改 courier 仓。
 
 ```bash
 # SKUs 的 id/金额/币种须与 payments payment_products 对齐（否则金额漂移 409）
