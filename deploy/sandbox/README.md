@@ -166,6 +166,41 @@ unless-stopped`（与 compose 服务一致）。判据：`docker ps -a` 找不�
 `HANDRUN_CONTAINER`/`COMPOSE_PROJECT`/`PAYMENTS_CONTAINER` 可用同名
 环境变量覆盖；`COMPOSE_FILE` 默认 `docker-compose.yaml`（仓库根）。
 
+### 重建 courier-gateway（容器确已丢失时）
+
+`check-stack.sh` 报 `courier-gateway` 缺失即满足此前提（订单史本就已随容器
+丢失，重建不再额外丢什么）。重建所需 env **无需外部凭据**，均可从活栈/
+`.env` 推导——`COURIER_PAYMENTS_CHANNEL_SECRET` 同 payments 的
+`PAYMENTS_SANDBOX_SECRET`，`COURIER_PAYMENTS_DELIVER_SECRET` 同
+`PAYMENTS_DELIVERY_SECRET`，`COURIER_PAYMENTS_ADMIN_TOKEN` 同 payments 容器的
+`COURIER_PAYMENTS_ADMIN_TOKEN`：
+
+```bash
+E=spawn-payments-1
+env $(docker inspect $E --format '{{range .Config.Env}}{{println .}}{{end}}' \
+      | grep -E '^(PAYMENTS_SANDBOX_SECRET|PAYMENTS_DELIVERY_SECRET|COURIER_PAYMENTS_ADMIN_TOKEN)=' \
+      | sed -e 's/^PAYMENTS_SANDBOX_SECRET=/COURIER_PAYMENTS_CHANNEL_SECRET=/' \
+            -e 's/^PAYMENTS_DELIVERY_SECRET=/COURIER_PAYMENTS_DELIVER_SECRET=/') \
+COURIER_PAYMENTS_DELIVER_WEBHOOK=http://payments:8898/internal/deliveries \
+./deploy/sandbox/build-courier-gateway.sh
+```
+
+**重建后必须恢复 SKU**：状态文件只保订单，`COURIER_TELLER_SKUS` env 也不落
+状态文件，容器是空价格表——直接下单会 404 `PAYMENT_SKU_NOT_FOUND`。对每个
+**活跃**游戏（`payment_products.enabled=1`）重跑管理面 sync 即幂等恢复
+（空 scope = 全局，与 `COURIER_TELLER_SKUS` env 路径一致）：
+
+```bash
+for g in $(docker exec $E sh -c 'sqlite3 -readonly /app/data/payments.db \
+  "SELECT DISTINCT game_id FROM payment_products WHERE enabled=1;"'); do
+  curl -s "http://localhost:8898/admin/games/$g/products/sync"; echo "  <- $g"
+done
+```
+
+注意 `COURIER_TELLER_SKUS` env 登记的是**全局** SKU、`/admin/games/:gameId/
+products/sync` 登记的是**该游戏 scope** SKU（courier v1.3 scope 隔离）；
+活栈多游戏下用 sync 而非 env 才能按游戏正确隔离，故以 sync 为准。
+
 **SKU scope 隔离（courier v1.3，`ffca371`；2026-11-27 接入）**：本模块冻结
 钉版已升 `v0.0.0-20261127083713-ffca3718aa05`——teller SKU 价格表按
 `(gameId, env)` scope 键控（空 scope = 全局历史行为零变化）。payments 的
