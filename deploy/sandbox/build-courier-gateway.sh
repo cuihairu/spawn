@@ -40,7 +40,11 @@ docker build -t courier-gateway-integrator:latest ./courier-gateway-integrator
 
 echo "==> replace courier-gateway container"
 docker rm -f courier-gateway 2>/dev/null || true
-docker run -d --name courier-gateway --network spawn_default \
+# --restart unless-stopped：本容器由 docker run 手起（非 compose 管理），
+# 宿主重启/dockerd 重启后默认策略 no 不会自动拉起，courier-gateway 静默消失，
+# payments 对 Courier 全 502 且无告警（2026-12-04 事件：容器丢了 3 天才发现）。
+# 与 spawn_default 上 compose 服务（payments/... 全 unless-stopped）保持一致。
+docker run -d --restart unless-stopped --name courier-gateway --network spawn_default \
   -e COURIER_GATEWAY_ADDR="${COURIER_GATEWAY_ADDR:-:8080}" \
   -e COURIER_PAYMENTS_CHANNEL_SECRET="${COURIER_PAYMENTS_CHANNEL_SECRET:-}" \
   -e COURIER_PAYMENTS_STATE="${COURIER_PAYMENTS_STATE:-/tmp/courier-payments-state.json}" \
