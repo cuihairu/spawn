@@ -61,7 +61,11 @@ pnpm --dir docs run build                          -> exit 0（builder complete�
 - 修复后 CI（`e0d2ce5`）：https://github.com/cuihairu/spawn/actions/runs/47804971384
   —— `gofmt + build + test` ✓（2m39s）、`web + mobile lint + typecheck` ✓（37s）。
   该 job 的 lint/typecheck 门即在本机用**强制后的 minimatch 4.2.5** 复现通过。
-- docs 转义修复（`2043b5e`）后 docs run 见同分支 `docs` workflow。
+- docs 转义修复（`2043b5e`）后 docs workflow 转绿：
+  - 失败 run（`c892e46`，`build` job 红）：https://github.com/cuihairu/spawn/actions/runs/47747088664
+  - 修复后 docs run（`2043b5e`）：https://github.com/cuihairu/spawn/actions/runs/47805902180 ✅
+  - 证据文档自身 `{{ }}` 同款坑（`674fd49`）：https://github.com/cuihairu/spawn/actions/runs/47807434489 ✅
+  - 记录本 CI 结果（`0aa202a`）：https://github.com/cuihairu/spawn/actions/runs/47809283115 ✅
 
 ## 诚实声明
 
