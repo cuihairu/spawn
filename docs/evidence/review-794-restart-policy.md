@@ -30,7 +30,7 @@ PR，非本单产出，不计入本单验收。
 - `bash -n deploy/sandbox/build-courier-gateway.sh` → syntax OK。
 - flag 语义用一次性探针容器验证（不重建真容器以免冲订单史）：
   `docker run -d --restart unless-stopped --name restart-probe-2 alpine:3 sleep 600`
-  → `docker inspect --format '{{.HostConfig.RestartPolicy.Name}}'` = **unless-stopped**，
+  → <code v-pre>docker inspect --format '{{.HostConfig.RestartPolicy.Name}}'</code> = **unless-stopped**，
   `State.Running` = true；随后 `docker rm -f restart-probe-2`。
 - 活栈未被改动：`docker ps --filter name=spawn-` 恒为 11，`courier-gateway` 计数 0。
 - `gofmt -l` 对改动范围干净（改动为 bash/markdown，无 Go 文件）。
