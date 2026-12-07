@@ -166,6 +166,13 @@ unless-stopped`（与 compose 服务一致）。判据：`docker ps -a` 找不�
 `HANDRUN_CONTAINER`/`COMPOSE_PROJECT`/`PAYMENTS_CONTAINER` 可用同名
 环境变量覆盖；`COMPOSE_FILE` 默认 `docker-compose.yaml`（仓库根）。
 
+**别用活栈的 project 名去测本脚本**：`COMPOSE_PROJECT` 指向 `spawn` 时，
+`docker compose -p spawn up -d` 的测试容器与 11 个活容器**共用同一 project
+命名空间**（同为 `spawn-<svc>-1`），而 `docker compose -p spawn down` 会把
+它们连同活栈一起删光。要端到端测本脚本，用**独立 project 名**（如 `-p
+probe`）并只按容器名 `docker rm -f` 精确清理，清理后务必复核活容器数仍为
+11。
+
 ### 重建 courier-gateway（容器确已丢失时）
 
 `check-stack.sh` 报 `courier-gateway` 缺失即满足此前提（订单史本就已随容器
