@@ -57,8 +57,11 @@ pnpm --dir docs run build                          -> exit 0（builder complete�
 ## 证据（远端）
 
 - 失败run：https://github.com/cuihairu/spawn/actions/runs/47602687180
-- 修复 push：`main` `e0d2ce5`（overrides）+ `2043b5e`（docs 转义）
-- 修复后 CI run：见本轮 `CI`（e0d2ce5）/ `docs`（2043b5e）实际结果
+- 修复 push：`main` `e0d2ce5`（overrides）+ `2043b5e`（docs 转义）+ `674fd49`（本证据）
+- 修复后 CI（`e0d2ce5`）：https://github.com/cuihairu/spawn/actions/runs/47804971384
+  —— `gofmt + build + test` ✓（2m39s）、`web + mobile lint + typecheck` ✓（37s）。
+  该 job 的 lint/typecheck 门即在本机用**强制后的 minimatch 4.2.5** 复现通过。
+- docs 转义修复（`2043b5e`）后 docs run 见同分支 `docs` workflow。
 
 ## 诚实声明
 
