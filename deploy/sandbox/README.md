@@ -147,6 +147,25 @@ unless-stopped`（与 compose 服务一致）。判据：`docker ps -a` 找不�
 `courier-gateway`，或 payments 容器内 `getent hosts courier-gateway`
 解析失败。重建该容器会连带丢订单史，故只在其确已丢失时才重建。
 
+### 栈健康巡检（check-stack.sh）
+
+上述盲区靠人肉巡检不可靠（compose 服务全 healthy 也照报绿），故提供
+只读巡检脚本，可接 CI/定时告警：
+
+```bash
+./deploy/sandbox/check-stack.sh      # 全绿 exit 0；有失败项 exit 1
+```
+
+检查四项：compose 各服务容器在跑（服务全集由 `docker compose config
+--services` 驱动，不硬编码、增删服务自动跟随）；每个容器 restart 策略非
+`no`（宿主重启后能自动回来，手起容器最易漏）；手起容器 `courier-gateway`
+存在且在跑（不受 compose 管理，单列）；payments 容器内能解析
+`courier-gateway`（网络别名可达，即支付链可触达）。本脚本只读——不写库、
+不重建容器、不动状态文件，与 seed-example-game.sh 的写路径互不干扰。
+
+`HANDRUN_CONTAINER`/`COMPOSE_PROJECT`/`PAYMENTS_CONTAINER` 可用同名
+环境变量覆盖；`COMPOSE_FILE` 默认 `docker-compose.yaml`（仓库根）。
+
 **SKU scope 隔离（courier v1.3，`ffca371`；2026-11-27 接入）**：本模块冻结
 钉版已升 `v0.0.0-20261127083713-ffca3718aa05`——teller SKU 价格表按
 `(gameId, env)` scope 键控（空 scope = 全局历史行为零变化）。payments 的
