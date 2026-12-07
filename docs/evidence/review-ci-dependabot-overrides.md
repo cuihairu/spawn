@@ -1,6 +1,7 @@
 # 验收证据：Dependabot 安全更新解析失败修复
 
-Dispatch：`j1796550939spawn`（repo=spawn）
+Dispatch：`j1796550939spawn`、`j1796620960spawn`（repo=spawn）—— 同一 root-cause
+（pnpm override 把 target 钉死）、同一修复（`e0d2ce5`），两单同指 docs 失败 run 47747088664 的收口。
 失败对象：GitHub-native Dependabot 分组更新
 `npm_and_yarn in /. for dompurify, glob, minimatch - Update #1759901845`
 （run `47602687180`，head `4be5c3d`，branch main）
