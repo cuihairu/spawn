@@ -24,11 +24,14 @@
    `FAIL courier-gateway 状态=missing` 与
    `FAIL spawn-payments-1 无法解析 courier-gateway`，`exit=1`。
 
-## 诚实声明（防误判）
+## 诚实声明（防误判）→ 已由调度器首跑补齐
 
-- 本单的 `job_stats` 在写此证据时仍为 **runs=0**：`/tmp/spawn-stack-health.log` 的
-  11:53 内容是**手工跑命令体的测试输出**，不是调度器首跑；**调度器尚未实际触发过一次**，
-  故不能宣称"定时链路已端到端验证"。登记 + 退出码语义已验证，首跑待 `*/30` 边界。
+- 写证据初版时 `job_stats` 仍为 **runs=0**，`/tmp/spawn-stack-health.log` 的 11:53 内容是
+  **手工跑命令体的测试输出**，非调度器首跑——当时如实声明"未端到端验证"。
+- **后续核实（2026-12-07 12:00:40）**：调度器于 `:00` 边界真实触发，`fleetd job_stats` 现为
+  **`runs=1 ok=0 last=12:00`**（ok=0 = 如实报 FAIL），日志为该次真实运行输出，含
+  `FAIL courier-gateway 状态=missing` 与 `exit=1`。**端到端链路（调度→脚本→真实 FAIL→退出码
+  入 ledger）已确认**。`ok=0` 是当前栈的真实退化态（courier-gateway 缺失），非脚本缺陷。
 
 ## 结论
 
