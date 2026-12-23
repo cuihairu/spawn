@@ -36,8 +36,8 @@ func TestPrunerPruneOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	old := "2026-01-01T00:00:00Z"
-	recent := "2026-11-12T10:00:00Z"
+	old := "2000-01-01T00:00:00Z"
+	recent := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 	if _, err := ctx.AdminRepository.RecordPromoClick("a", ch, model.PromoClickClick, "g-1", old); err != nil {
 		t.Fatalf("record old: %v", err)
 	}
